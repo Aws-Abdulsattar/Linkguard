@@ -1,4 +1,4 @@
-name: "linkguard"
+name: "Linkguard Markdown Check"
 author: "Aws Abdulsattar"
 description: "Check Markdown docs for broken links, missing anchors, and moved/renamed GitHub URLs."
 branding:
