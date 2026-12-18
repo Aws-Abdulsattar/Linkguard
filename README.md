@@ -29,6 +29,9 @@ linkguard . --internal-only
 # Fail CI if any link permanently redirects (e.g., renamed GitHub user/repo)
 linkguard . --strict-redirects
 
+# Automatically rewrite permanent redirects to their final URL
+linkguard . --fix-redirects
+
 # Ignore specific URLs by regex
 linkguard . --ignore-url "localhost|example\.com"
 
@@ -36,9 +39,21 @@ linkguard . --ignore-url "localhost|example\.com"
 linkguard . --json
 ```
 
+## Configuration (`pyproject.toml`)
+
+You can configure defaults in `[tool.linkguard]`:
+
+```toml
+[tool.linkguard]
+internal_only = false
+strict_redirects = true
+timeout = 10.0
+ignore_urls = ["localhost", "example\\.com"]
+```
+
 ## GitHub Actions Usage
 
-Add this to `.github/workflows/links.yml` in any repository:
+Add this to `.github/workflows/links.yml` in any repository (PR annotations are emitted automatically in GitHub Actions):
 
 ```yaml
 name: Check Links
@@ -49,7 +64,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Aws-Abdulsattar/Linkguard@v0.1.0
+      - uses: Aws-Abdulsattar/Linkguard@v0.2.0
         with:
           strict-redirects: "true"
 ```

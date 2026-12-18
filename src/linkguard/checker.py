@@ -6,11 +6,12 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from linkguard import __version__
 from linkguard.models import CheckResult, LinkRef, LinkStatus
 from linkguard.parser import extract_anchors, extract_links
 
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build"}
-_USER_AGENT = "linkguard-cli/0.1.0 (+https://github.com/Aws-Abdulsattar/Linkguard)"
+_USER_AGENT = f"linkguard-cli/{__version__} (+https://github.com/Aws-Abdulsattar/Linkguard)"
 
 
 class _RedirectTracker(urllib.request.HTTPRedirectHandler):

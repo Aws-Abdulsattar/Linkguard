@@ -17,6 +17,14 @@ inputs:
     description: "Treat permanent redirects (301/308) as failures"
     required: false
     default: "false"
+  ignore-url:
+    description: "Regex pattern for URLs or paths to skip"
+    required: false
+    default: ""
+  timeout:
+    description: "HTTP request timeout in seconds"
+    required: false
+    default: "10"
 
 runs:
   using: "composite"
@@ -26,11 +34,14 @@ runs:
     - name: Run linkguard
       shell: bash
       run: |
-        ARGS="${{ inputs.path }}"
+        ARGS="${{ inputs.path }} --timeout ${{ inputs.timeout }}"
         if [ "${{ inputs.internal-only }}" = "true" ]; then
           ARGS="$ARGS --internal-only"
         fi
         if [ "${{ inputs.strict-redirects }}" = "true" ]; then
           ARGS="$ARGS --strict-redirects"
+        fi
+        if [ -n "${{ inputs.ignore-url }}" ]; then
+          ARGS="$ARGS --ignore-url ${{ inputs.ignore-url }}"
         fi
         uvx linkguard-cli $ARGS
