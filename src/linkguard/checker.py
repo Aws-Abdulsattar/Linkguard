@@ -10,7 +10,7 @@ from linkguard.models import CheckResult, LinkRef, LinkStatus
 from linkguard.parser import extract_anchors, extract_links
 
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build"}
-_USER_AGENT = "linkguard-cli/0.1.0 (+https://github.com/linkguard)"
+_USER_AGENT = "linkguard-cli/0.1.0 (+https://github.com/Aws-Abdulsattar/Linkguard)"
 
 
 class _RedirectTracker(urllib.request.HTTPRedirectHandler):
