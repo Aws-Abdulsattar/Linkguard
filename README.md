@@ -1,6 +1,26 @@
 # linkguard
 
+[![PyPI version](https://img.shields.io/pypi/v/linkguard-cli)](https://pypi.org/project/linkguard-cli/)
+[![PyPI downloads](https://img.shields.io/pypi/dm/linkguard-cli)](https://pypi.org/project/linkguard-cli/)
+[![CI](https://github.com/Aws-Abdulsattar/Linkguard/actions/workflows/ci.yml/badge.svg)](https://github.com/Aws-Abdulsattar/Linkguard/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/pypi/pyversions/linkguard-cli)](https://pypi.org/project/linkguard-cli/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+
 Check your Markdown documentation for **broken links**, **missing `#heading` anchors**, and **permanent redirects (301/308)**—such as GitHub links broken or redirected after a username or repository rename.
+
+## Example Output
+
+```text
+$ linkguard . --fix-redirects
+[BROKEN]   README.md:14 -> ./docs/missing.md
+           Target does not exist: docs/missing.md
+[FIXED]    README.md:22 -> https://github.com/old-user/repo
+           Permanent redirect (301) -> https://github.com/new-user/repo
+
+Fixed 1 redirected link(s).
+
+Summary: 12 ok, 1 redirects, 1 broken, 0 skipped.
+```
 
 ## Features
 
