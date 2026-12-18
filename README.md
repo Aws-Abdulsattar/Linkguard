@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # linkguard
 
 Check your Markdown documentation for **broken links**, **missing `#heading` anchors**, and **permanent redirects (301/308)**—such as GitHub links broken or redirected after a username or repository rename.
@@ -61,3 +62,6 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for local setup and testing instruction
 ## License
 
 [MIT](./LICENSE)
+=======
+# linkguard
+>>>>>>> 0684ab78b478458b68da33e599ac4422f2d5a512
