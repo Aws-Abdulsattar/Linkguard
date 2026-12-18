@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Aws-Abdulsattar/linkguard@v0.1.0
+      - uses: Aws-Abdulsattar/Linkguard@v0.1.0
         with:
           strict-redirects: "true"
 ```

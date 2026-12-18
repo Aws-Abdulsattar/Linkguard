@@ -1,5 +1,9 @@
 name: "linkguard"
+author: "Aws Abdulsattar"
 description: "Check Markdown docs for broken links, missing anchors, and moved/renamed GitHub URLs."
+branding:
+  icon: "link"
+  color: "green"
 inputs:
   path:
     description: "File or directory to scan"
