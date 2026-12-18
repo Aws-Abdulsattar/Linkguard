@@ -1,0 +1,32 @@
+name: "linkguard"
+description: "Check Markdown docs for broken links, missing anchors, and moved/renamed GitHub URLs."
+inputs:
+  path:
+    description: "File or directory to scan"
+    required: false
+    default: "."
+  internal-only:
+    description: "Only check internal file paths and heading anchors"
+    required: false
+    default: "false"
+  strict-redirects:
+    description: "Treat permanent redirects (301/308) as failures"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v4
+    - name: Run linkguard
+      shell: bash
+      run: |
+        ARGS="${{ inputs.path }}"
+        if [ "${{ inputs.internal-only }}" = "true" ]; then
+          ARGS="$ARGS --internal-only"
+        fi
+        if [ "${{ inputs.strict-redirects }}" = "true" ]; then
+          ARGS="$ARGS --strict-redirects"
+        fi
+        uvx linkguard-cli $ARGS
