@@ -10,6 +10,11 @@ _MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _INLINE_CODE_RE = re.compile(r"`[^`]+`")
+# Explicit anchors: attr_list "{#custom-id}", HTML id=/name= attributes,
+# and footnote definitions "[^1]:" (rendered as #fn:1 by MkDocs/Python-Markdown).
+_ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
+_HTML_ID_RE = re.compile(r"""<(?:a|h[1-6])\b[^>]*\b(?:id|name)=["']([^"']+)["']""", re.IGNORECASE)
+_FOOTNOTE_DEF_RE = re.compile(r"^\s{0,3}\[\^([^\]]+)\]:")
 
 _IGNORED_SCHEMES = ("mailto:", "tel:", "javascript:", "data:")
 
@@ -17,8 +22,9 @@ _IGNORED_SCHEMES = ("mailto:", "tel:", "javascript:", "data:")
 def slugify_heading(heading: str) -> str:
     """Convert a Markdown heading to a GitHub-style anchor slug."""
     text = heading.strip().lower()
-    # Remove inline markdown formatting like `code` or **bold**
-    text = re.sub(r"[`*_~]", "", text)
+    # Remove inline markdown formatting like `code` or **bold**.
+    # Underscores stay: GitHub keeps them in anchors (snake_case).
+    text = re.sub(r"[`*~]", "", text)
     # Keep word characters, spaces, and hyphens
     text = re.sub(r"[^\w\s-]", "", text)
     text = re.sub(r"\s+", "-", text)
@@ -38,11 +44,18 @@ def extract_anchors(markdown_text: str) -> set[str]:
         if in_fence:
             continue
 
+        anchors.update(match.group(1).lower() for match in _ATTR_ID_RE.finditer(line))
+        anchors.update(match.group(1).lower() for match in _HTML_ID_RE.finditer(line))
+        footnote = _FOOTNOTE_DEF_RE.match(line)
+        if footnote:
+            anchors.add(f"fn:{footnote.group(1).lower()}")
+
         match = _HEADING_RE.match(line)
         if not match:
             continue
 
-        base = slugify_heading(match.group(1))
+        heading = _ATTR_ID_RE.sub("", match.group(1))
+        base = slugify_heading(heading)
         if not base:
             continue
 
