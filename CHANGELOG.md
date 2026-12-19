@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
 ### Fixed
 
 - Scanning a root whose path contains `build`, `dist`, or
