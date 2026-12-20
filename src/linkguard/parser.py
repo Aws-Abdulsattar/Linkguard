@@ -5,8 +5,11 @@ from pathlib import Path
 
 from linkguard.models import LinkRef
 
-# Matches Markdown links/images: [text](target) or ![alt](target)
-_MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+# Match links/images and autolinks in one pass so [text](<https://...>) counts once.
+_MD_LINK_RE = re.compile(
+    r'!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(?<!\\)<(https?://[^\s<>]+)>',
+    re.IGNORECASE,
+)
 # Matches HTML anchor tags: <a href="..."> or <a href='...'>
 # Requires whitespace before href so attributes like data-href are ignored.
 _HTML_LINK_RE = re.compile(
@@ -87,7 +90,7 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
 
         cleaned = _INLINE_CODE_RE.sub("", line)
         raw_matches: list[tuple[int, str]] = [
-            (match.start(), match.group(1).strip().strip("<>"))
+            (match.start(), (match.group(1) or match.group(2)).strip("<>"))
             for match in _MD_LINK_RE.finditer(cleaned)
         ]
         for match in _HTML_LINK_RE.finditer(cleaned):

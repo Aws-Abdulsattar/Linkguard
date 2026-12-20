@@ -46,7 +46,9 @@ fixes this run motivated.
 
 ## Known limits
 
-- Reference-style links (`[text][ref]`) and autolinks are not extracted yet.
+- Reference-style links (`[text][ref]`) are not extracted yet.
+- HTTP and HTTPS autolinks in angle brackets are checked, but email
+  autolinks are skipped and bare URLs in prose are not extracted.
 - Links to build-generated files are reported broken in a checkout;
   ignore them explicitly.
 - Site-generator-specific anchor conventions need `--ignore-url`.

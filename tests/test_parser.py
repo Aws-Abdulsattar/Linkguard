@@ -36,6 +36,33 @@ Ignore `inline [fake](https://bad.invalid)` and [email](mailto:test@example.com)
     assert [link.is_external for link in links] == [False, True]
 
 
+def test_extract_http_autolinks_in_source_order() -> None:
+    md = """See <https://example.com/docs> and [guide](./guide.md).
+<a href="./local.md">local</a> and <HTTP://example.com/path?q=1#part>.
+[label](<https://example.com/once>) and <https://example.com/a(b)>.
+"""
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.is_external, link.line_number) for link in links] == [
+        ("https://example.com/docs", True, 1),
+        ("./guide.md", False, 1),
+        ("./local.md", False, 2),
+        ("HTTP://example.com/path?q=1#part", True, 2),
+        ("https://example.com/once", True, 3),
+        ("https://example.com/a(b)", True, 3),
+    ]
+
+
+def test_ignore_email_non_links_and_autolinks_in_code() -> None:
+    md = """<someone@example.com> <mailto:someone@example.com> <div> <your-token>
+<https://example.com/has spaces> and `<https://example.com/inline>`
+~~~md
+<https://example.com/fenced>
+~~~
+"""
+    md += r"Escaped: \<https://example.com/escaped>"
+    assert extract_links(Path("README.md"), md) == []
+
+
 def test_extract_html_anchor_links() -> None:
     md = """See <a href="https://example.com/docs">docs</a>.
 And <A class="btn" HREF='./guide.md'>guide</A>.
