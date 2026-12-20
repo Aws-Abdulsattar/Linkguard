@@ -35,7 +35,7 @@ runs:
   steps:
     - name: Set up uv
       # Pinned to a full commit SHA; Dependabot keeps this current.
-      uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4.2.0
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
     - name: Run linkguard
       shell: bash
       # Inputs are passed through the environment, never interpolated
