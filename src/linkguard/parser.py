@@ -7,6 +7,12 @@ from linkguard.models import LinkRef
 
 # Matches Markdown links/images: [text](target) or ![alt](target)
 _MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+# Matches HTML anchor tags: <a href="..."> or <a href='...'>
+# Requires whitespace before href so attributes like data-href are ignored.
+_HTML_LINK_RE = re.compile(
+    r"""<a\b[^>]*\s+href\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+    re.IGNORECASE,
+)
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _INLINE_CODE_RE = re.compile(r"`[^`]+`")
@@ -80,12 +86,20 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
             continue
 
         cleaned = _INLINE_CODE_RE.sub("", line)
-        for match in _MD_LINK_RE.finditer(cleaned):
-            target = match.group(1).strip().strip("<>")
-            if not target or target.startswith(_IGNORED_SCHEMES):
+        raw_matches: list[tuple[int, str]] = [
+            (match.start(), match.group(1).strip().strip("<>"))
+            for match in _MD_LINK_RE.finditer(cleaned)
+        ]
+        for match in _HTML_LINK_RE.finditer(cleaned):
+            href = match.group(1) if match.group(1) is not None else match.group(2)
+            raw_matches.append((match.start(), href.strip()))
+        raw_matches.sort(key=lambda item: item[0])
+
+        for _, target in raw_matches:
+            if not target or target.lower().startswith(_IGNORED_SCHEMES):
                 continue
 
-            is_external = target.startswith(("http://", "https://"))
+            is_external = target.lower().startswith(("http://", "https://"))
             links.append(
                 LinkRef(
                     source_file=file_path,
