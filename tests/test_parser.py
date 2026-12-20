@@ -98,3 +98,46 @@ Mix [md](./first.md) and <a href="./second.md">html</a> on one line.
         ("./first.md", False, 8),
         ("./second.md", False, 8),
     ]
+
+
+def test_extract_reference_style_links() -> None:
+    md = """[Guide][docs] and [docs][] and [docs].
+![diagram][IMAGE]
+
+[docs]: ./guide.md "Guide title"
+[image]: <./diagram.png> 'Image title'
+"""
+    links = extract_links(Path("README.md"), md)
+
+    assert [(link.target, link.line_number) for link in links] == [
+        ("./guide.md", 1),
+        ("./guide.md", 1),
+        ("./guide.md", 1),
+        ("./diagram.png", 2),
+    ]
+
+
+def test_reference_labels_are_case_insensitive_and_collapse_whitespace() -> None:
+    md = """[Read this][  My   Guide  ]
+[my guide]: https://example.com/guide (Optional title)
+"""
+    links = extract_links(Path("README.md"), md)
+
+    assert [(link.target, link.is_external, link.line_number) for link in links] == [
+        ("https://example.com/guide", True, 1),
+    ]
+
+
+def test_reference_links_skip_code_and_undefined_labels() -> None:
+    md = """`[inline][ref]`
+```md
+[fenced][ref]
+```
+[undefined][missing] and [ref]
+[ref]: ./real.md
+"""
+    links = extract_links(Path("README.md"), md)
+
+    assert [(link.target, link.line_number) for link in links] == [
+        ("./real.md", 4),
+    ]
