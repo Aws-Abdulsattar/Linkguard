@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
 ### Added
 
 - Check Markdown HTTP and HTTPS autolinks such as `<https://example.com>`.
@@ -36,7 +38,6 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - `--fix-redirects` no longer counts links it did not rewrite.
 - Explicit anchors (`{#custom-id}`, HTML `id=`/`name=`, footnote
   `#fn:` anchors) are recognised.
-
 
 ### Changed
 
