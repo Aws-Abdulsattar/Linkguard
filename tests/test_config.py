@@ -39,7 +39,7 @@ def test_load_config_reads_tool_linkguard(tmp_path: Path) -> None:
 
 def test_load_config_rejects_non_bool_fail_on_empty(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
-        '[tool.linkguard]\n' 'fail_on_empty = "yes"\n',
+        '[tool.linkguard]\nfail_on_empty = "yes"\n',
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="fail_on_empty"):
