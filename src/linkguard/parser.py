@@ -19,6 +19,13 @@ _HTML_LINK_RE = re.compile(
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _INLINE_CODE_RE = re.compile(r"`[^`]+`")
+# Reference-style link definition: [label]: target "optional title"
+_REF_DEF_RE = re.compile(
+    r'^\s{0,3}\[([^\]]+)\]:\s*(?:<([^>]*)>|(\S+))(?:\s+(?:"[^"]*"|\'[^\']*\'|\([^)]*\)))?\s*$'
+)
+# Full [text][label], collapsed [label][], and shortcut [label] usages.
+# The (?!\() guard leaves inline [text](url) links to _MD_LINK_RE.
+_REF_LINK_RE = re.compile(r"(?<!\\)!?\[([^\]]*)\](?:\[([^\]]*)\]|(?!\())")
 # Explicit anchors: attr_list "{#custom-id}", HTML id=/name= attributes,
 # and footnote definitions "[^1]:" (rendered as #fn:1 by MkDocs/Python-Markdown).
 _ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
@@ -76,8 +83,37 @@ def extract_anchors(markdown_text: str) -> set[str]:
     return anchors
 
 
+def _normalize_label(label: str) -> str:
+    """Normalize a reference label per CommonMark: trim, collapse spaces, casefold."""
+    return re.sub(r"\s+", " ", label.strip()).casefold()
+
+
+def _reference_definitions(markdown_text: str) -> dict[str, str]:
+    """Collect the first definition of each reference label outside code fences."""
+    definitions: dict[str, str] = {}
+    in_fence = False
+    for line in markdown_text.splitlines():
+        if _FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        match = _REF_DEF_RE.match(_INLINE_CODE_RE.sub("", line))
+        if not match:
+            continue
+        raw_label = match.group(1)
+        if raw_label.startswith("^"):
+            continue  # Footnote definition, not a link reference.
+        target = (match.group(2) if match.group(2) is not None else match.group(3) or "").strip()
+        label = _normalize_label(raw_label)
+        if label and target and label not in definitions:
+            definitions[label] = target
+    return definitions
+
+
 def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
     """Extract internal and external links from Markdown text, skipping code blocks."""
+    definitions = _reference_definitions(markdown_text)
     links: list[LinkRef] = []
     in_fence = False
 
@@ -89,10 +125,17 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
             continue
 
         cleaned = _INLINE_CODE_RE.sub("", line)
+        if _REF_DEF_RE.match(cleaned):
+            continue  # The definition is not a link; usages are reported instead.
         raw_matches: list[tuple[int, str]] = [
             (match.start(), (match.group(1) or match.group(2)).strip("<>"))
             for match in _MD_LINK_RE.finditer(cleaned)
         ]
+        for match in _REF_LINK_RE.finditer(cleaned):
+            label = match.group(2) or match.group(1)
+            target = definitions.get(_normalize_label(label))
+            if target:
+                raw_matches.append((match.start(), target))
         for match in _HTML_LINK_RE.finditer(cleaned):
             href = match.group(1) if match.group(1) is not None else match.group(2)
             raw_matches.append((match.start(), href.strip()))

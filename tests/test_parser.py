@@ -98,3 +98,48 @@ Mix [md](./first.md) and <a href="./second.md">html</a> on one line.
         ("./first.md", False, 8),
         ("./second.md", False, 8),
     ]
+
+
+def test_extract_reference_style_links() -> None:
+    md = """See the [guide][setup] and the [changelog][].
+Also [Undefined Label] and a ![diagram][img].
+A shortcut [Shortcut] works too, and inline [inline](./inline.md) stays single.
+
+[SETUP]:   ./docs/setup.md   "Setup guide"
+[changelog]: ./CHANGELOG.md
+[img]: ./diagram.png
+[Shortcut]: ./short.md
+"""
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.line_number) for link in links] == [
+        ("./docs/setup.md", 1),
+        ("./CHANGELOG.md", 1),
+        ("./diagram.png", 2),
+        ("./short.md", 3),
+        ("./inline.md", 3),
+    ]
+
+
+def test_reference_labels_are_case_and_whitespace_insensitive() -> None:
+    md = """Read [the docs][My   Docs] and [My Docs].
+
+[my docs]: ./docs.md
+"""
+    links = extract_links(Path("README.md"), md)
+    assert [link.target for link in links] == ["./docs.md", "./docs.md"]
+
+
+def test_reference_definitions_ignore_fences_and_footnotes() -> None:
+    md = """[used][a] and [^1]
+
+[^1]: A footnote, not a link target.
+
+```md
+[inside][a]
+[a]: ./fenced.md
+```
+
+[a]: <./real.md>
+"""
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.line_number) for link in links] == [("./real.md", 1)]

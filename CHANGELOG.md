@@ -6,6 +6,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Extract reference-style Markdown links and images (`[text][label]`,
+  `[label][]`, and shortcut `[label]`) using their link reference definitions,
+  with case-insensitive and whitespace-collapsed label matching.
+
 ### Changed
 
 - Improved exit-code-2 error messages in `cli.py` and `config.py` with example
