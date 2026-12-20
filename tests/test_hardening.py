@@ -1,8 +1,7 @@
 """Regression tests for the Phase 1 hardening work."""
 
-from pathlib import Path
-
-import pytest
+from pathlib import Path, PureWindowsPath
+import pytest gy
 
 from linkguard.checker import find_markdown_files, run_checks
 from linkguard.cli import main
@@ -142,6 +141,22 @@ def test_ignore_pattern_matches_source_path(tmp_path: Path) -> None:
     generated.mkdir()
     (generated / "page.md").write_text("[Missing](./missing.md)\n", encoding="utf-8")
     (tmp_path / "README.md").write_text("# Hi\n", encoding="utf-8")
+
+    results = run_checks(tmp_path, internal_only=True, ignore_patterns=[r"generated/"])
+    assert [r.status for r in results] == [LinkStatus.SKIPPED]
+
+
+def test_ignore_pattern_matches_windows_style_source_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "README.md").write_text("# Hi\n", encoding="utf-8")
+    link = LinkRef(
+        source_file=PureWindowsPath("generated\\page.md"),
+        line_number=1,
+        target="./missing.md",
+        is_external=False,
+    )
+    monkeypatch.setattr("linkguard.checker.extract_links", lambda md_file, text: [link])
 
     results = run_checks(tmp_path, internal_only=True, ignore_patterns=[r"generated/"])
     assert [r.status for r in results] == [LinkStatus.SKIPPED]
