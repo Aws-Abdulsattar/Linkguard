@@ -46,8 +46,7 @@ fixes this run motivated.
 
 ## Known limits
 
-- Reference-style links (`[text][ref]`), autolinks, and HTML
-  `<a href>` links are not extracted yet.
+- Reference-style links (`[text][ref]`) and autolinks are not extracted yet.
 - Links to build-generated files are reported broken in a checkout;
   ignore them explicitly.
 - Site-generator-specific anchor conventions need `--ignore-url`.

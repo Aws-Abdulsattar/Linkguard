@@ -6,6 +6,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Extract `href` values from HTML `<a href="...">` and `<a href='...'>`
+  tags (skipping code spans, fenced blocks, and ignored URI schemes) so
+  internal paths, `#anchors`, and external URLs are checked like Markdown
+  links.
+
 ### Changed
 
 - Expanded `CONTRIBUTING.md` into a full contributor guide.
