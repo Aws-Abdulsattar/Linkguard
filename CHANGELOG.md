@@ -6,6 +6,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `--fail-on-empty` flag, `fail_on_empty` config setting, and `fail-on-empty`
+  GitHub Action input to fail CI when no Markdown files are found.
+
 ### Changed
 
 - Expanded `CONTRIBUTING.md` into a full contributor guide.
