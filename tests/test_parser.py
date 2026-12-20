@@ -52,6 +52,18 @@ def test_extract_http_autolinks_in_source_order() -> None:
     ]
 
 
+def test_extract_links_handles_titles_line_edges_and_crlf() -> None:
+    md = '[first](./first.md "title") and [second](./second.md)\r\n[third](./third.md)'
+
+    links = extract_links(Path("README.md"), md)
+
+    assert [(link.target, link.line_number) for link in links] == [
+        ("./first.md", 1),
+        ("./second.md", 1),
+        ("./third.md", 2),
+    ]
+
+
 def test_ignore_email_non_links_and_autolinks_in_code() -> None:
     md = """<someone@example.com> <mailto:someone@example.com> <div> <your-token>
 <https://example.com/has spaces> and `<https://example.com/inline>`
