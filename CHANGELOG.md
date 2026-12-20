@@ -20,6 +20,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Expanded `CONTRIBUTING.md` into a full contributor guide.
 - Documentation and Question issue templates.
 
+### Fixed
+
+- `--ignore-url` patterns now match source file paths on Windows by normalising them with `as_posix()` (#10).
+
 ## [0.3.0] - 2026-12-19
 
 ### Fixed
@@ -31,6 +35,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - `--fix-redirects` no longer counts links it did not rewrite.
 - Explicit anchors (`{#custom-id}`, HTML `id=`/`name=`, footnote
   `#fn:` anchors) are recognised.
+
 
 ### Changed
 
