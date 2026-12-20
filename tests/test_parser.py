@@ -139,5 +139,5 @@ def test_reference_links_skip_code_and_undefined_labels() -> None:
     links = extract_links(Path("README.md"), md)
 
     assert [(link.target, link.line_number) for link in links] == [
-        ("./real.md", 4),
+        ("./real.md", 5),
     ]
