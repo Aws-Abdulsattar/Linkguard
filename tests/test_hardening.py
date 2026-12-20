@@ -1,7 +1,8 @@
 """Regression tests for the Phase 1 hardening work."""
 
 from pathlib import Path, PureWindowsPath
-import pytest gy
+
+import pytest
 
 from linkguard.checker import find_markdown_files, run_checks
 from linkguard.cli import main
