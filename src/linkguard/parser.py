@@ -127,7 +127,7 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
             if reference.end() < len(cleaned) and cleaned[reference.end()] == "(":
                 continue
             label_text = reference.group(4)
-            if label_text is None:
+            if not label_text:
                 label_text = reference.group(2)
             label = " ".join(label_text.split()).casefold()
             target = definitions.get(label)
