@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Expanded `CONTRIBUTING.md` into a full contributor guide.
+
 ## [0.3.0] - 2026-12-19
 
 ### Fixed
