@@ -14,6 +14,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [0.4.0] - 2026-12-20
 
+The community release: every feature below was contributed by a
+first-time external contributor. Thank you @briandicky09,
+@dantebo3010, @Eljees, and @aaizaghafoor1-collab.
+
 ### Added
 
 - Check Markdown HTTP and HTTPS autolinks such as `<https://example.com>`.
