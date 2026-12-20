@@ -6,6 +6,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Improved exit-code-2 error messages in `cli.py` and `config.py` with example
+  values and fix hints (nonexistent path, invalid timeout, invalid TOML, and
+  wrong `[tool.linkguard]` setting types).
+
 ## [0.4.0] - 2026-12-20
 
 ### Added
