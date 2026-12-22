@@ -5,13 +5,16 @@ from pathlib import Path
 
 from linkguard.models import LinkRef
 
+# Prefer one level of balanced parentheses. If the closing delimiter is missing
+# after a pair, fall back to the original first-')' rule for malformed targets.
+_DESTINATION = r'\(((?:[^()\s]|\([^()\s]*\))+|[^)\s]+)(?:\s+"[^"]*")?\)'
 # Match links/images and autolinks in one pass so [text](<https://...>) counts once.
 _MD_LINK_RE = re.compile(
-    r'!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(?<!\\)<(https?://[^\s<>]+)>',
+    rf"!?\[[^\]]*\]{_DESTINATION}|(?<!\\)<(https?://[^\s<>]+)>",
     re.IGNORECASE,
 )
 # Badge: an image inside a link, [![alt](image)](target). Both targets count.
-_BADGE_RE = re.compile(r'\[!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
+_BADGE_RE = re.compile(rf"\[!\[[^\]]*\]{_DESTINATION}\]{_DESTINATION}")
 # Matches HTML anchor tags: <a href="..."> or <a href='...'>
 # Requires whitespace before href so attributes like data-href are ignored.
 _HTML_LINK_RE = re.compile(
