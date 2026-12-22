@@ -13,6 +13,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Extract the outer link of a badge image inside a link (`[![alt](image)](target)`); both the image and the target are now checked.
+
 - Check quoted `src` attributes on HTML `<img>` tags, including external URLs.
 - Extract full, collapsed, and shortcut Markdown reference links and images, including case-insensitive labels and optional titles.
 
