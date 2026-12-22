@@ -8,6 +8,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Accept `#top` anchors case-insensitively without a matching heading, while still checking that the target file exists (#37).
 - Keep balanced parentheses in Markdown link and image targets, including both parts of a badge link (#36).
 - Validate GitHub Action timeout, path and ignore-url inputs before running Linkguard, with escaped error annotations.
 - Heading anchors now match GitHub's slug rules for punctuation between spaces: "Tools & Utilities" anchors as `#tools--utilities`, so valid links to such headings are no longer reported broken.
