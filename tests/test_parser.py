@@ -166,8 +166,7 @@ def test_reference_links_skip_code_and_undefined_labels() -> None:
 
 def test_extract_links_badge_image_inside_link() -> None:
     text = (
-        "[![CI](https://img.example/badge.svg)](https://example.com/actions)"
-        " and [plain](docs.md)"
+        "[![CI](https://img.example/badge.svg)](https://example.com/actions) and [plain](docs.md)"
     )
     links = extract_links(Path("README.md"), text)
     assert [link.target for link in links] == [

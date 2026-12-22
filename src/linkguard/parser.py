@@ -11,9 +11,7 @@ _MD_LINK_RE = re.compile(
     re.IGNORECASE,
 )
 # Badge: an image inside a link, [![alt](image)](target). Both targets count.
-_BADGE_RE = re.compile(
-    r'\[!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)\]\(([^)\s]+)(?:\s+"[^"]*")?\)'
-)
+_BADGE_RE = re.compile(r'\[!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 # Matches HTML anchor tags: <a href="..."> or <a href='...'>
 # Requires whitespace before href so attributes like data-href are ignored.
 _HTML_LINK_RE = re.compile(
