@@ -27,6 +27,7 @@ _HTML_IMAGE_RE = re.compile(
     re.IGNORECASE,
 )
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
+_SETEXT_RE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _INLINE_CODE_RE = re.compile(r"`[^`]+`")
 # Match code first so link syntax inside it stays literal. A badge must match
@@ -69,11 +70,14 @@ def extract_anchors(markdown_text: str) -> set[str]:
     counts: dict[str, int] = {}
     in_fence = False
 
+    previous = ""
     for line in markdown_text.splitlines():
         if _FENCE_RE.match(line):
             in_fence = not in_fence
+            previous = ""
             continue
         if in_fence:
+            previous = ""
             continue
 
         anchors.update(match.group(1).lower() for match in _ATTR_ID_RE.finditer(line))
@@ -83,10 +87,18 @@ def extract_anchors(markdown_text: str) -> set[str]:
             anchors.add(f"fn:{footnote.group(1).lower()}")
 
         match = _HEADING_RE.match(line)
-        if not match:
+        if match:
+            heading_text = match.group(1)
+        elif _SETEXT_RE.match(line) and previous.strip() and not _HEADING_RE.match(previous):
+            # Setext heading: text line underlined with = (level 1) or - (level 2).
+            # A --- after a blank line has no previous text, so it stays a break.
+            heading_text = previous.strip()
+        else:
+            previous = line
             continue
+        previous = ""
 
-        heading = _ATTR_ID_RE.sub("", match.group(1))
+        heading = _ATTR_ID_RE.sub("", heading_text)
         base = slugify_heading(heading)
         if not base:
             continue
