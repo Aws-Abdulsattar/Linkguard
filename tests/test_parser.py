@@ -224,3 +224,21 @@ def test_extract_links_badge_image_inside_link() -> None:
         "https://example.com/actions",
         "docs.md",
     ]
+
+
+def test_setext_headings_produce_anchors():
+    text = "My Heading\n==========\n\nSub Heading\n-----------\n"
+    assert extract_anchors(text) == {"my-heading", "sub-heading"}
+
+
+def test_setext_duplicate_suffixes():
+    text = "Title\n=====\n\n# Title\n"
+    assert extract_anchors(text) == {"title", "title-1"}
+
+
+def test_thematic_break_is_not_a_heading():
+    assert extract_anchors("Some text.\n\n---\n\nMore text.\n") == set()
+
+
+def test_setext_inside_fence_ignored():
+    assert extract_anchors("```\nHeading\n=======\n```\n") == set()
