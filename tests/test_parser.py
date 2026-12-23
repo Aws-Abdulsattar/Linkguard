@@ -241,10 +241,7 @@ def test_thematic_break_is_not_a_heading():
 
 
 def test_extract_links_decodes_html_entities_in_targets() -> None:
-    text = (
-        "[search](https://example.com/search?a=1&amp;b=2) "
-        "[docs](docs/guide&amp;reference.md)"
-    )
+    text = "[search](https://example.com/search?a=1&amp;b=2) [docs](docs/guide&amp;reference.md)"
     links = extract_links(Path("README.md"), text)
     assert [link.target for link in links] == [
         "https://example.com/search?a=1&b=2",
