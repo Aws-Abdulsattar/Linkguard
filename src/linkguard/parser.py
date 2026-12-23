@@ -29,6 +29,12 @@ _HTML_IMAGE_RE = re.compile(
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _INLINE_CODE_RE = re.compile(r"`[^`]+`")
+# Match code first so link syntax inside it stays literal. A badge must match
+# before its inner image, otherwise the outer link destination would survive.
+_HEADING_INLINE_RE = re.compile(
+    rf"(?P<code>{_INLINE_CODE_RE.pattern})|{_BADGE_RE.pattern}"
+    rf"|!\[[^\]]*\]{_DESTINATION}|\[(?P<label>[^\]]*)\]{_DESTINATION}"
+)
 # Explicit anchors: attr_list "{#custom-id}", HTML id=/name= attributes,
 # and footnote definitions "[^1]:" (rendered as #fn:1 by MkDocs/Python-Markdown).
 _ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
@@ -44,7 +50,8 @@ _REFERENCE_USE_RE = re.compile(r"!?(\[([^\]]*)\])(\[([^\]]*)\])?")
 
 def slugify_heading(heading: str) -> str:
     """Convert a Markdown heading to a GitHub-style anchor slug."""
-    text = heading.strip().lower()
+    # GitHub uses the link label but no text from images (including alt text).
+    text = _HEADING_INLINE_RE.sub(r"\g<code>\g<label>", heading.strip()).lower()
     # Remove inline markdown formatting like `code` or **bold**.
     # Underscores stay: GitHub keeps them in anchors (snake_case).
     text = re.sub(r"[`*~]", "", text)
@@ -52,8 +59,8 @@ def slugify_heading(heading: str) -> str:
     text = re.sub(r"[^\w\s-]", "", text)
     # Each space becomes a hyphen, as on GitHub: punctuation between
     # spaces leaves a double hyphen ("Tools & Utilities" -> "tools--utilities").
-    text = re.sub(r"\s", "-", text)
-    return text.strip("-")
+    # Keep spaces left by leading or trailing images ("Title ![CI](ci.svg)" -> "title-").
+    return re.sub(r"\s", "-", text)
 
 
 def extract_anchors(markdown_text: str) -> set[str]:
