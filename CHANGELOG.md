@@ -6,6 +6,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+Thank you to the twelve contributors behind this release:
+@pawanshrivas7, @rajvveer, @MarioZhang420, @Divyanshgupta2580,
+@sandeshbagmare, @ganesk1298, @yehochanan1, @aditya0015raj,
+@sultanofficial717, @Anand0295, @gravion-ux, and @jayantkjais.
+
 ### Fixed
 
 - Rewrite redirected inline Markdown links whose destinations contain HTML entities (#71).
