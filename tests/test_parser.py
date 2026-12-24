@@ -269,3 +269,20 @@ Use `<!-- [code](https://ignored-code.example) -->` safely.
         ("after.md", 2),
         ("final.md", 8),
     ]
+
+def test_extract_links_skips_uri_schemes_and_protocol_relative() -> None:
+    text = (
+        "[ext](vscode:extension/foo) [doi](doi:10.1234/x) "
+        "[cdn](//example.com/x) [call](tel:+15551234567) "
+        '<a href="vscode:extension/bar">html</a> '
+        "[rel](./guide.md) [abs](/docs/guide.md) "
+        "[web](https://example.com) [plain](HTTP://example.com)"
+    )
+    links = extract_links(Path("README.md"), text)
+    assert [link.target for link in links] == [
+        "./guide.md",
+        "/docs/guide.md",
+        "https://example.com",
+        "HTTP://example.com",
+    ]
+    assert [link.is_external for link in links] == [False, False, True, True]
