@@ -7,6 +7,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Skip URI-scheme and protocol-relative link destinations instead of treating them as internal file paths (#54).
 
 - Skip HTML comments (single-line and multi-line) when extracting links and reference definitions (#49).
 - Decode HTML entities such as `&amp;` in link destinations before checking them, so the checked target matches the rendered link (#51).
