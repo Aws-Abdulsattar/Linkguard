@@ -96,6 +96,18 @@ def slugify_heading(heading: str, *, definitions: dict[str, str] | None = None) 
     return re.sub(r"\s", "-", text)
 
 
+def _blank_frontmatter(markdown_text: str) -> str:
+    """Empty the lines of a leading YAML block, so that line numbers stay the same."""
+    lines = markdown_text.splitlines()
+    # A --- with a blank line below is a thematic break, as in Pandoc.
+    if len(lines) < 2 or lines[0].lstrip("\ufeff").rstrip() != "---" or not lines[1].strip():
+        return markdown_text
+    for index, line in enumerate(lines[1:], start=1):
+        if line.rstrip() in ("---", "..."):
+            return "\n".join([""] * (index + 1) + lines[index + 1 :])
+    return markdown_text
+
+
 class _AnchorParser(HTMLParser):
     """Read actual HTML attributes, including multiple anchors on the same tag."""
 
@@ -111,6 +123,7 @@ class _AnchorParser(HTMLParser):
 
 def extract_anchors(markdown_text: str) -> set[str]:
     """Return heading slugs and explicit anchors in a Markdown document."""
+    markdown_text = _blank_frontmatter(markdown_text)
     anchors: set[str] = set()
     html_lines: list[str] = []
     counts: dict[str, int] = {}
@@ -289,7 +302,8 @@ def _reference_definitions(lines: Iterable[tuple[int, str]]) -> dict[str, str]:
 def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
     """Extract links from Markdown text, skipping code blocks and HTML comments."""
     links: list[LinkRef] = []
-    lines = list(_link_content_lines(_strip_html_comments(markdown_text).splitlines()))
+    text = _strip_html_comments(_blank_frontmatter(markdown_text))
+    lines = list(_link_content_lines(text.splitlines()))
     definitions = _reference_definitions(lines)
 
     for line_number, line in lines:

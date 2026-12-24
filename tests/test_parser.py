@@ -346,6 +346,48 @@ def test_extract_links_decodes_html_entities_in_targets() -> None:
     ]
 
 
+def test_frontmatter_has_no_links_or_anchors() -> None:
+    text = (
+        "---\n"
+        "# a YAML comment\n"
+        "image: ![cover](cover.png)\n"
+        "title: Getting started\n"
+        "---\n"
+        "# Install\n"
+        "\n"
+        "See [the guide](guide.md).\n"
+        "\n"
+        "---\n"
+        "\n"
+        "Next steps\n"
+        "---\n"
+    )
+    assert extract_anchors(text) == {"install", "next-steps"}
+    links = extract_links(Path("doc.md"), text)
+    assert [(link.line_number, link.target) for link in links] == [(8, "guide.md")]
+
+
+def test_frontmatter_can_end_with_dots_and_start_with_a_byte_order_mark() -> None:
+    text = "\ufeff---\ntitle: Home\n...\n# Home\n"
+    assert extract_anchors(text) == {"home"}
+
+
+def test_text_between_thematic_breaks_is_not_frontmatter() -> None:
+    # A blank line after the first --- makes it a break, as in Pandoc.
+    text = "---\n\n# Title\n\n[a](a.md)\n\n---\n"
+    assert extract_anchors(text) == {"title"}
+    assert [link.target for link in extract_links(Path("doc.md"), text)] == ["a.md"]
+
+
+def test_frontmatter_must_be_closed_and_come_first() -> None:
+    unclosed = "---\n[a](a.md)\n# Title\n"
+    assert extract_anchors(unclosed) == {"title"}
+    assert [link.target for link in extract_links(Path("doc.md"), unclosed)] == ["a.md"]
+
+    later = "Intro\n\n---\n[a](a.md)\n\n---\n"
+    assert [link.target for link in extract_links(Path("doc.md"), later)] == ["a.md"]
+
+
 def test_setext_inside_fence_ignored():
     assert extract_anchors("```\nHeading\n=======\n```\n") == set()
 
