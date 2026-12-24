@@ -226,9 +226,15 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
 
         raw_matches.sort(key=lambda item: item[0])
 
-        for _, target in raw_matches:
-            target = html.unescape(target)
-            if not target or target.startswith("//") or (_SCHEME_RE.match(target) and not target.lower().startswith(("http://", "https://"))):
+        for _, raw_target in raw_matches:
+            target = html.unescape(raw_target)
+            if (
+              not target
+              or target.startswith("//")
+              or (
+                _SCHEME_RE.match(target)
+                and not target.lower().startswith(("http://", "https://"))
+               ) or target.lower().startswith(_IGNORED_SCHEMES)):
                 continue
 
             is_external = target.lower().startswith(("http://", "https://"))
@@ -238,6 +244,7 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
                     line_number=line_number,
                     target=target,
                     is_external=is_external,
+                    raw_target=raw_target if raw_target != target else None,
                 )
             )
 

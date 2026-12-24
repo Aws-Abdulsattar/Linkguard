@@ -6,9 +6,17 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+Thank you to the twelve contributors behind this release:
+@pawanshrivas7, @rajvveer, @MarioZhang420, @Divyanshgupta2580,
+@sandeshbagmare, @ganesk1298, @yehochanan1, @aditya0015raj,
+@sultanofficial717, @Anand0295, @gravion-ux, and @jayantkjais.
+
 ### Fixed
 - Skip URI-scheme and protocol-relative link destinations instead of treating them as internal file paths (#54).
 
+- Rewrite redirected inline Markdown links whose destinations contain HTML entities (#71).
 - Skip HTML comments (single-line and multi-line) when extracting links and reference definitions (#49).
 - Decode HTML entities such as `&amp;` in link destinations before checking them, so the checked target matches the rendered link (#51).
 - Accept GitHub line anchors (`#L10`, `#L10-L20`, `?plain=1#L5`) and `#user-content-<slug>` heading anchors when the target file exists, instead of reporting them broken (#59).
