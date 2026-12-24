@@ -270,6 +270,7 @@ Use `<!-- [code](https://ignored-code.example) -->` safely.
         ("final.md", 8),
     ]
 
+
 def test_extract_links_skips_uri_schemes_and_protocol_relative() -> None:
     text = (
         "[ext](vscode:extension/foo) [doi](doi:10.1234/x) "
