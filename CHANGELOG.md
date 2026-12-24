@@ -8,6 +8,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Rewrite redirected inline Markdown links whose destinations contain HTML entities (#71).
 - Skip HTML comments (single-line and multi-line) when extracting links and reference definitions (#49).
 - Decode HTML entities such as `&amp;` in link destinations before checking them, so the checked target matches the rendered link (#51).
 - Accept GitHub line anchors (`#L10`, `#L10-L20`, `?plain=1#L5`) and `#user-content-<slug>` heading anchors when the target file exists, instead of reporting them broken (#59).
