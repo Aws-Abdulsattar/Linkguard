@@ -33,7 +33,8 @@ _HTML_IMAGE_RE = re.compile(
 )
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _SETEXT_RE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
-_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+# The info string after a backtick fence cannot hold a backtick: "```code```" is inline code.
+_FENCE_RE = re.compile(r"^\s*(?P<marker>`{3,}(?!.*`)|~{3,})(?P<info>.*)$")
 _INLINE_CODE_RE = re.compile(r"`[^`]+`")
 # Resolve images before links so a badge can mix inline and reference targets.
 _HEADING_TARGET = rf"(?:(?P<inline>{_DESTINATION})|\[(?P<ref>{_LINK_LABEL})\])"
@@ -61,6 +62,30 @@ _REFERENCE_DEF_RE = re.compile(
     r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$"""
 )
 _REFERENCE_USE_RE = re.compile(rf"!?(\[({_LINK_LABEL})\])(\[({_LINK_LABEL})\])?")
+
+
+class _FenceTracker:
+    """Follow fenced code blocks line by line, by the CommonMark rules."""
+
+    def __init__(self) -> None:
+        self._marker = ""
+
+    def covers(self, line: str) -> bool:
+        """Return whether a line belongs to a fenced block, its fence lines included."""
+        match = _FENCE_RE.match(line)
+        if not self._marker:
+            if match:
+                self._marker = match["marker"]
+            return match is not None
+        # Only the same character closes a fence, at least as often and with nothing after it.
+        if match and match["marker"].startswith(self._marker) and not match["info"].strip():
+            self._marker = ""
+        return True
+
+    @property
+    def is_open(self) -> bool:
+        """Return whether the next line continues a fenced block."""
+        return bool(self._marker)
 
 
 def _reference_label(label: str) -> str:
@@ -114,7 +139,7 @@ def extract_anchors(markdown_text: str) -> set[str]:
     anchors: set[str] = set()
     html_lines: list[str] = []
     counts: dict[str, int] = {}
-    in_fence = False
+    fence = _FenceTracker()
     definitions = {}
     if "]:" in markdown_text:
         lines = _strip_html_comments(markdown_text).splitlines()
@@ -122,11 +147,7 @@ def extract_anchors(markdown_text: str) -> set[str]:
 
     previous = ""
     for line in markdown_text.splitlines():
-        if _FENCE_RE.match(line):
-            in_fence = not in_fence
-            previous = ""
-            continue
-        if in_fence:
+        if fence.covers(line):
             previous = ""
             continue
 
@@ -169,15 +190,11 @@ def extract_anchors(markdown_text: str) -> set[str]:
 def _strip_html_comments(markdown_text: str) -> str:
     """Remove HTML comments outside fenced/inline code while preserving line numbers."""
     out_lines: list[str] = []
-    in_fence = False
+    fence = _FenceTracker()
     in_comment = False
 
     for line in markdown_text.splitlines():
-        if not in_comment and _FENCE_RE.match(line):
-            in_fence = not in_fence
-            out_lines.append(line)
-            continue
-        if in_fence:
+        if not in_comment and fence.covers(line):
             out_lines.append(line)
             continue
 
@@ -224,13 +241,12 @@ def _link_content_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
     Indented code cannot interrupt a paragraph. In a list, four spaces are
     measured from the item's content indentation rather than the document.
     """
-    in_fence = False
+    fence = _FenceTracker()
     paragraph = False
     list_indents: list[int] = []
     for number, line in enumerate(lines, start=1):
-        if in_fence:
-            if _FENCE_RE.match(line):
-                in_fence = False
+        if fence.is_open:
+            fence.covers(line)
             continue
         if not line.strip():
             paragraph = False
@@ -243,8 +259,7 @@ def _link_content_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
         relative = expanded[container:]
         if indent - container >= 4 and not paragraph:
             continue
-        if _FENCE_RE.match(relative):
-            in_fence = True
+        if fence.covers(relative):
             paragraph = False
             continue
         marker = _LIST_MARKER_RE.match(relative)

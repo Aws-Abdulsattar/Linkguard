@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from linkguard.parser import extract_anchors, extract_links, slugify_heading
 
 
@@ -420,3 +422,36 @@ def test_extract_links_respects_escaped_brackets() -> None:
 def test_extract_links_skips_escaped_reference_uses() -> None:
     md = "[ref]: valid.md\n\n" + r"\[ref] [ref]"
     assert [link.target for link in extract_links(Path("README.md"), md)] == ["valid.md"]
+
+
+def _links_and_anchors(*lines: str) -> tuple[list[tuple[int, str]], set[str]]:
+    text = "\n".join(lines)
+    links = extract_links(Path("doc.md"), text)
+    return [(link.line_number, link.target) for link in links], extract_anchors(text)
+
+
+HIDDEN = ["[hidden](hidden.md)", "# Hidden", "<!-- not a comment"]
+
+
+@pytest.mark.parametrize(
+    "fenced",
+    [
+        ["````markdown", "```", *HIDDEN, "````"],
+        ["~~~", "```", *HIDDEN, "~~~"],
+        ["```", "~~~", *HIDDEN, "```"],
+        ["```", "```python", *HIDDEN, "```"],
+        ["```", *HIDDEN, "`````"],
+        ["   ```", *HIDDEN, "  ```  "],
+    ],
+    ids=["shorter", "other character", "other character 2", "info string", "longer", "indented"],
+)
+def test_only_a_matching_line_closes_a_fence(fenced: list[str]) -> None:
+    links, anchors = _links_and_anchors(*fenced, "[seen](seen.md)", "# Seen")
+    assert links == [(len(fenced) + 1, "seen.md")]
+    assert anchors == {"seen"}
+
+
+def test_inline_code_with_three_backticks_does_not_open_a_fence() -> None:
+    links, anchors = _links_and_anchors("```code``` and [a link](a.md)", "# Title")
+    assert links == [(1, "a.md")]
+    assert anchors == {"title"}
