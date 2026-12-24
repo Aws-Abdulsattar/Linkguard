@@ -43,6 +43,7 @@ _ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
 _HTML_ID_RE = re.compile(r"""<(?:a|h[1-6])\b[^>]*\b(?:id|name)=["']([^"']+)["']""", re.IGNORECASE)
 _FOOTNOTE_DEF_RE = re.compile(r"^\s{0,3}\[\^([^\]]+)\]:")
 
+_IGNORED_SCHEMES = ("mailto:", "tel:", "javascript:", "data:")
 # Any URI scheme (vscode:, doi:, tel:, ...). Windows drive paths (C:/, C:\) are
 # excluded by the negative lookahead so they still count as file paths.
 _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:(?![/\\])")
