@@ -43,7 +43,9 @@ _ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
 _HTML_ID_RE = re.compile(r"""<(?:a|h[1-6])\b[^>]*\b(?:id|name)=["']([^"']+)["']""", re.IGNORECASE)
 _FOOTNOTE_DEF_RE = re.compile(r"^\s{0,3}\[\^([^\]]+)\]:")
 
-_IGNORED_SCHEMES = ("mailto:", "tel:", "javascript:", "data:")
+# Any URI scheme (vscode:, doi:, tel:, ...). Windows drive paths (C:/, C:\) are
+# excluded by the negative lookahead so they still count as file paths.
+_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:(?![/\\])")
 _REFERENCE_DEF_RE = re.compile(
     r"""^ {0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|(\S+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$"""
 )
@@ -226,7 +228,7 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
 
         for _, target in raw_matches:
             target = html.unescape(target)
-            if not target or target.lower().startswith(_IGNORED_SCHEMES):
+            if not target or target.startswith("//") or (_SCHEME_RE.match(target) and not target.lower().startswith(("http://", "https://"))):
                 continue
 
             is_external = target.lower().startswith(("http://", "https://"))
