@@ -59,6 +59,21 @@ Ignore `inline [fake](https://bad.invalid)` and [email](mailto:test@example.com)
     assert [link.is_external for link in links] == [False, True]
 
 
+def test_extract_links_skips_uri_schemes_and_protocol_relative() -> None:
+    md = """[a](vscode:extension/foo) [b](obsidian://open?vault=x)
+[c](doi:10.1234/example) [d](//example.com/page) [e](tel:+12345)
+[f](./guide.md) [g](/abs.md) [h](https://example.com) [i](HTTP://example.com)
+<a href="vscode://file/x">app</a> and <a href="//example.com/y">cdn</a>
+"""
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.is_external) for link in links] == [
+        ("./guide.md", False),
+        ("/abs.md", False),
+        ("https://example.com", True),
+        ("HTTP://example.com", True),
+    ]
+
+
 def test_extract_http_autolinks_in_source_order() -> None:
     md = """See <https://example.com/docs> and [guide](./guide.md).
 <a href="./local.md">local</a> and <HTTP://example.com/path?q=1#part>.
@@ -269,21 +284,3 @@ Use `<!-- [code](https://ignored-code.example) -->` safely.
         ("after.md", 2),
         ("final.md", 8),
     ]
-
-
-def test_extract_links_skips_uri_schemes_and_protocol_relative() -> None:
-    text = (
-        "[ext](vscode:extension/foo) [doi](doi:10.1234/x) "
-        "[cdn](//example.com/x) [call](tel:+15551234567) "
-        '<a href="vscode:extension/bar">html</a> '
-        "[rel](./guide.md) [abs](/docs/guide.md) "
-        "[web](https://example.com) [plain](HTTP://example.com)"
-    )
-    links = extract_links(Path("README.md"), text)
-    assert [link.target for link in links] == [
-        "./guide.md",
-        "/docs/guide.md",
-        "https://example.com",
-        "HTTP://example.com",
-    ]
-    assert [link.is_external for link in links] == [False, False, True, True]
