@@ -2,6 +2,7 @@
 
 import html
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 from linkguard.models import LinkRef
@@ -40,7 +41,6 @@ _HEADING_INLINE_RE = re.compile(
 # Explicit anchors: attr_list "{#custom-id}", HTML id=/name= attributes,
 # and footnote definitions "[^1]:" (rendered as #fn:1 by MkDocs/Python-Markdown).
 _ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
-_HTML_ID_RE = re.compile(r"""<(?:a|h[1-6])\b[^>]*\b(?:id|name)=["']([^"']+)["']""", re.IGNORECASE)
 _FOOTNOTE_DEF_RE = re.compile(r"^\s{0,3}\[\^([^\]]+)\]:")
 
 # Any URI scheme (mailto:, vscode:, doi:, ...) or protocol-relative //host
@@ -68,9 +68,23 @@ def slugify_heading(heading: str) -> str:
     return re.sub(r"\s", "-", text)
 
 
+class _AnchorParser(HTMLParser):
+    """Read actual HTML attributes, including multiple anchors on the same tag."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.anchors: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for key, value in attrs:
+            if key in {"id", "name"} and value:
+                self.anchors.add(value.lower())
+
+
 def extract_anchors(markdown_text: str) -> set[str]:
-    """Return all GitHub-style heading anchor slugs in a Markdown document."""
+    """Return heading slugs and explicit anchors in a Markdown document."""
     anchors: set[str] = set()
+    html_lines: list[str] = []
     counts: dict[str, int] = {}
     in_fence = False
 
@@ -85,7 +99,7 @@ def extract_anchors(markdown_text: str) -> set[str]:
             continue
 
         anchors.update(match.group(1).lower() for match in _ATTR_ID_RE.finditer(line))
-        anchors.update(match.group(1).lower() for match in _HTML_ID_RE.finditer(line))
+        html_lines.append(_INLINE_CODE_RE.sub("", line))
         footnote = _FOOTNOTE_DEF_RE.match(line)
         if footnote:
             anchors.add(f"fn:{footnote.group(1).lower()}")
@@ -112,6 +126,11 @@ def extract_anchors(markdown_text: str) -> set[str]:
         counts[base] = count + 1
         anchors.add(slug)
 
+    if "<" in markdown_text:
+        parser = _AnchorParser()
+        parser.feed("\n".join(html_lines))
+        parser.close()
+        anchors.update(parser.anchors)
     return anchors
 
 

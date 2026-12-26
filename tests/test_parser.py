@@ -284,3 +284,22 @@ Use `<!-- [code](https://ignored-code.example) -->` safely.
         ("after.md", 2),
         ("final.md", 8),
     ]
+
+
+def test_html_anchors_on_any_element() -> None:
+    md = """<dt id="Term">Term</dt><span NAME='alias'></span>
+<div class="box" id = "Box" name="other"></div>
+<custom-element
+    id=details></custom-element>"""
+    assert extract_anchors(md) == {"term", "alias", "box", "other", "details"}
+
+
+def test_html_anchors_ignore_lookalikes_and_examples() -> None:
+    md = """<a data-id="wrong" title="example name='fake'"></a>
+<!-- <span id="hidden"></span> -->
+`<div id="inline">`
+```html
+<dt id="fenced">
+```
+<h2 id="real">Heading</h2>"""
+    assert extract_anchors(md) == {"real"}
