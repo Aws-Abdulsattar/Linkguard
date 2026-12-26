@@ -268,6 +268,26 @@ def test_setext_inside_fence_ignored():
     assert extract_anchors("```\nHeading\n=======\n```\n") == set()
 
 
+def test_extract_links_decodes_escaped_destination_characters() -> None:
+    md = r"[file](file\(1\).md) [space](my\ file.md) [close](a\)b.md) [glob](docs/\*.md)"
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.raw_target) for link in links] == [
+        ("file(1).md", r"file\(1\).md"),
+        ("my file.md", r"my\ file.md"),
+        ("a)b.md", r"a\)b.md"),
+        ("docs/*.md", r"docs/\*.md"),
+    ]
+
+
+def test_extract_links_keeps_unescaped_destinations_unchanged() -> None:
+    md = "[plain](docs/guide.md) [win](docs\\guide.md)"
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.raw_target) for link in links] == [
+        ("docs/guide.md", None),
+        ("docs\\guide.md", None),
+    ]
+
+
 def test_extract_links_skips_single_and_multiline_html_comments() -> None:
     md = """<!-- [Name](https://ignored-single.example) -->
 [Before](before.md) <!-- [mid](https://ignored-inline.example) --> [After](after.md)

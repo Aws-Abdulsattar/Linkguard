@@ -8,6 +8,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Decode backslash escapes in Markdown link destinations (`\(`, `\)`, `\ `, ...), so links such as `file\(1\).md` and `my\ file.md` are checked against `file(1).md` and `my file.md` instead of reported broken (#80).
 - Skip destinations with a URI scheme (`vscode:`, `obsidian://`, `doi:`, ...) or a protocol-relative `//host` target instead of reporting them as broken file paths; relative/absolute paths and http(s) links are unchanged (#54).
 
 ## [0.5.0] - 2026-12-24
