@@ -220,6 +220,34 @@ def test_balanced_parentheses_in_both_badge_targets() -> None:
     ]
 
 
+def test_angle_bracket_destinations_keep_parentheses_and_titles() -> None:
+    md = (
+        "[example](<(https://example.com/path_(foo))>) "
+        '[guide](<foo(bar).md> "Title") '
+        "[![badge](<badge(unpaired).svg>)](<docs/unclosed(.md>) "
+        "[plain](ordinary.md)"
+    )
+    assert [link.target for link in extract_links(Path("README.md"), md)] == [
+        "(https://example.com/path_(foo))",
+        "foo(bar).md",
+        "badge(unpaired).svg",
+        "docs/unclosed(.md",
+        "ordinary.md",
+    ]
+
+
+def test_parenthesised_reference_definition_is_not_a_destination() -> None:
+    md = """[invalid] and [ordinary] and [angle]
+[invalid]: (foo.md)
+[ordinary]: (foo).md
+[angle]: <(foo.md)>
+"""
+    assert [link.target for link in extract_links(Path("README.md"), md)] == [
+        "(foo).md",
+        "(foo.md)",
+    ]
+
+
 def test_unbalanced_parentheses_keep_first_closing_delimiter() -> None:
     md = "[partial](docs(v1) [next](ok.md) [extra](a.md))"
     assert [link.target for link in extract_links(Path("README.md"), md)] == [
