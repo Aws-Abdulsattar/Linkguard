@@ -18,6 +18,12 @@ _DESTINATION = (
     rf"\((<[^<>\r\n]*>|(?!<)(?:(?:\\{_ESCAPE_CHAR}|[^()\s]|\((?:\\{_ESCAPE_CHAR}|[^()\s])*\))+"
     rf"|(?:\\{_ESCAPE_CHAR}|[^)\s])+))(?:\s+{_TITLE})?\)"
 )
+
+# Match links/images and autolinks in one pass so [text](<https://...>) counts once.
+_MD_LINK_RE = re.compile(
+    rf"!?\[[^\]]*\]{_DESTINATION}|(?<!\\)<(https?://[^\s<>]+)>",
+    re.IGNORECASE,
+)
 _LINK_LABEL = r"(?:\\.|[^\\\]])*"
 _DESTINATION_RE = re.compile(_DESTINATION)
 _INLINE_TOKEN_RE = re.compile(r"\\.|!?\[|\]|<(https?://[^\s<>]+)>", re.IGNORECASE)
@@ -144,7 +150,7 @@ class _AnchorParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         for key, value in attrs:
             if key in {"id", "name"} and value:
-                self.anchors.add(value.lower())
+                self.anchors.add(value)
 
 
 def extract_anchors(markdown_text: str) -> set[str]:
@@ -165,11 +171,11 @@ def extract_anchors(markdown_text: str) -> set[str]:
             previous = ""
             continue
 
-        anchors.update(match.group(1).lower() for match in _ATTR_ID_RE.finditer(line))
+        anchors.update(match.group(1) for match in _ATTR_ID_RE.finditer(line))
         html_lines.append(_INLINE_CODE_RE.sub("", line))
         footnote = _FOOTNOTE_DEF_RE.match(line)
         if footnote:
-            anchors.add(f"fn:{footnote.group(1).lower()}")
+            anchors.add(f"fn:{footnote.group(1)}")
 
         match = _HEADING_RE.match(line)
         if match:
