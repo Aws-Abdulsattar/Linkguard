@@ -9,7 +9,10 @@ from linkguard.models import LinkRef
 
 # Prefer one level of balanced parentheses. If the closing delimiter is missing
 # after a pair, fall back to the original first-')' rule for malformed targets.
-_DESTINATION = r'\(((?:[^()\s]|\([^()\s]*\))+|[^)\s]+)(?:\s+"[^"]*")?\)'
+_DESTINATION = (
+    r'\(((?:<[^<>\r\n]*>|(?!<)(?:(?:[^()\s]|\([^()\s]*\))+|[^)\s]+)))'
+    r'(?:\s+"[^"]*")?\)'
+)
 # Match links/images and autolinks in one pass so [text](<https://...>) counts once.
 _MD_LINK_RE = re.compile(
     rf"!?\[[^\]]*\]{_DESTINATION}|(?<!\\)<(https?://[^\s<>]+)>",
@@ -78,7 +81,7 @@ class _AnchorParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         for key, value in attrs:
             if key in {"id", "name"} and value:
-                self.anchors.add(value.lower())
+                self.anchors.add(value)
 
 
 def extract_anchors(markdown_text: str) -> set[str]:
@@ -98,11 +101,11 @@ def extract_anchors(markdown_text: str) -> set[str]:
             previous = ""
             continue
 
-        anchors.update(match.group(1).lower() for match in _ATTR_ID_RE.finditer(line))
+        anchors.update(match.group(1) for match in _ATTR_ID_RE.finditer(line))
         html_lines.append(_INLINE_CODE_RE.sub("", line))
         footnote = _FOOTNOTE_DEF_RE.match(line)
         if footnote:
-            anchors.add(f"fn:{footnote.group(1).lower()}")
+            anchors.add(f"fn:{footnote.group(1)}")
 
         match = _HEADING_RE.match(line)
         if match:
