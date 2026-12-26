@@ -7,9 +7,10 @@ from pathlib import Path
 
 from linkguard.models import LinkRef
 
-# Prefer one level of balanced parentheses. If the closing delimiter is missing
-# after a pair, fall back to the original first-')' rule for malformed targets.
-_DESTINATION = r'\(((?:[^()\s]|\([^()\s]*\))+|[^)\s]+)(?:\s+"[^"]*")?\)'
+# An angle-bracket destination ends at ">", even if it contains parentheses.
+# For bare destinations, prefer one level of balanced parentheses and retain
+# the original first-')' fallback when the closing delimiter is missing.
+_DESTINATION = r'\((<[^<>\r\n]*>|(?!<)(?:(?:[^()\s]|\([^()\s]*\))+|[^)\s]+))(?:\s+"[^"]*")?\)'
 # Match links/images and autolinks in one pass so [text](<https://...>) counts once.
 _MD_LINK_RE = re.compile(
     rf"!?\[[^\]]*\]{_DESTINATION}|(?<!\\)<(https?://[^\s<>]+)>",
@@ -47,8 +48,11 @@ _FOOTNOTE_DEF_RE = re.compile(r"^\s{0,3}\[\^([^\]]+)\]:")
 # destination can never be a repo file, so it is skipped like mailto today.
 # http(s) is the exception: those stay external and are still checked.
 _SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
+# A bare reference destination is not delimited by parentheses. A filename
+# such as "(notes).md" is still a plain destination.
 _REFERENCE_DEF_RE = re.compile(
-    r"""^ {0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|(\S+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$"""
+    r"""^ {0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|((?!\(\S*\)(?=\s|$))\S+))"""
+    r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$"""
 )
 _REFERENCE_USE_RE = re.compile(r"!?(\[([^\]]*)\])(\[([^\]]*)\])?")
 
