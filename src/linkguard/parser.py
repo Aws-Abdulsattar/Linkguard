@@ -8,15 +8,10 @@ from pathlib import Path
 
 from linkguard.models import LinkRef
 
-# Backslash escapes ASCII punctuation or a space inside a destination.
-_ESCAPE_CHAR = r"[!-/:-@\[-`{-~ ]"
 # An angle-bracket destination ends at ">", even if it contains parentheses.
 # For bare destinations, prefer one level of balanced parentheses and retain
 # the original first-')' fallback when the closing delimiter is missing.
-_DESTINATION = (
-    rf"\((<[^<>\r\n]*>|(?!<)(?:(?:\\{_ESCAPE_CHAR}|[^()\s]|\((?:\\{_ESCAPE_CHAR}|[^()\s])*\))+"
-    rf'|(?:\\{_ESCAPE_CHAR}|[^)\s])+))(?:\s+"[^"]*")?\)'
-)
+_DESTINATION = r'\((<[^<>\r\n]*>|(?!<)(?:(?:[^()\s]|\([^()\s]*\))+|[^)\s]+))(?:\s+"[^"]*")?\)'
 _LINK_LABEL = r"(?:\\.|[^\\\]])*"
 # Match links/images and autolinks in one pass so [text](<https://...>) counts once.
 _MD_LINK_RE = re.compile(
@@ -338,7 +333,7 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
         raw_matches.sort(key=lambda item: item[0])
 
         for _, raw_target in raw_matches:
-            target = html.unescape(re.sub(rf"\\(?={_ESCAPE_CHAR})", "", raw_target))
+            target = html.unescape(raw_target)
             is_external = target.lower().startswith(("http://", "https://"))
             if not target or target.startswith("//"):
                 continue
