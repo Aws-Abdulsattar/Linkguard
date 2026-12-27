@@ -33,6 +33,60 @@ def test_linked_heading_shares_the_plain_heading_counter() -> None:
     assert extract_anchors("## [Usage](docs.md)\n## Usage") == {"usage", "usage-1"}
 
 
+def test_heading_tags_and_entities_use_the_visible_text() -> None:
+    assert slugify_heading('Style Guide <span id="x"></span>') == "style-guide"
+    assert slugify_heading('A <em title="x > y">caf&eacute;</em>') == "a-café"
+    assert slugify_heading("Tom &amp; Jerry") == "tom--jerry"
+    assert slugify_heading("&lt;tag&gt; &#38; Tea") == "tag--tea"
+    assert extract_anchors('## <span id="old">Guide</span>\n## Guide') == {
+        "old",
+        "guide",
+        "guide-1",
+    }
+
+
+def test_heading_emphasis_preserves_identifiers_and_literal_code() -> None:
+    assert slugify_heading("_Quick start_ and __snake_case__") == "quick-start-and-snake_case"
+    assert slugify_heading("a_b_c and foo__bar__baz") == "a_b_c-and-foo__bar__baz"
+    assert slugify_heading("`_x_ <em> &amp;` and _x_") == "_x_-em-amp-and-x"
+    assert slugify_heading("See <https://example.com>") == "see-httpsexamplecom"
+
+
+def test_heading_references_use_definitions_even_when_they_follow_the_heading() -> None:
+    md = """## Read [_the guide_][My   Docs]
+Status [![CI][badge]][build]
+============================
+## ![CI][badge] News
+## Build [![CI](ci.svg)][build]
+## [Not linked][missing]
+
+[my docs]: guide.md
+[badge]: ci.svg
+[build]: run.md
+"""
+    assert extract_anchors(md) == {
+        "read-the-guide",
+        "status-",
+        "-news",
+        "build-",
+        "not-linkedmissing",
+    }
+
+
+def test_heading_shortcut_images_and_literal_references() -> None:
+    md = """[Logo]: logo.svg
+
+## ![Logo] Home
+## Home ![Logo][]
+## `[Docs][ref]` and [Text][ref]
+
+```
+[ref]: hidden.md
+```
+"""
+    assert extract_anchors(md) == {"-home", "home-", "docsref-and-textref"}
+
+
 def test_extract_anchors_handles_duplicates_and_fences() -> None:
     md = """# Overview
 ## Usage
@@ -220,6 +274,34 @@ def test_balanced_parentheses_in_both_badge_targets() -> None:
     ]
 
 
+def test_angle_bracket_destinations_keep_parentheses_and_titles() -> None:
+    md = (
+        "[example](<(https://example.com/path_(foo))>) "
+        '[guide](<foo(bar).md> "Title") '
+        "[![badge](<badge(unpaired).svg>)](<docs/unclosed(.md>) "
+        "[plain](ordinary.md)"
+    )
+    assert [link.target for link in extract_links(Path("README.md"), md)] == [
+        "(https://example.com/path_(foo))",
+        "foo(bar).md",
+        "badge(unpaired).svg",
+        "docs/unclosed(.md",
+        "ordinary.md",
+    ]
+
+
+def test_parenthesised_reference_definition_is_not_a_destination() -> None:
+    md = """[invalid] and [ordinary] and [angle]
+[invalid]: (foo.md)
+[ordinary]: (foo).md
+[angle]: <(foo.md)>
+"""
+    assert [link.target for link in extract_links(Path("README.md"), md)] == [
+        "(foo).md",
+        "(foo.md)",
+    ]
+
+
 def test_unbalanced_parentheses_keep_first_closing_delimiter() -> None:
     md = "[partial](docs(v1) [next](ok.md) [extra](a.md))"
     assert [link.target for link in extract_links(Path("README.md"), md)] == [
@@ -304,3 +386,57 @@ Use `<!-- [code](https://ignored-code.example) -->` safely.
         ("after.md", 2),
         ("final.md", 8),
     ]
+
+
+def test_html_anchors_on_any_element() -> None:
+    md = """<dt id="Term">Term</dt><span NAME='alias'></span>
+<div class="box" id = "Box" name="other"></div>
+<custom-element
+    id=details></custom-element>"""
+    assert extract_anchors(md) == {"term", "alias", "box", "other", "details"}
+
+
+def test_html_anchors_ignore_lookalikes_and_examples() -> None:
+    md = """<a data-id="wrong" title="example name='fake'"></a>
+<!-- <span id="hidden"></span> -->
+`<div id="inline">`
+```html
+<dt id="fenced">
+```
+<h2 id="real">Heading</h2>"""
+    assert extract_anchors(md) == {"real"}
+
+
+def test_extract_links_skips_indented_code_blocks() -> None:
+    md = "    [code](missing.md)\n\t[tab](missing.md)\n\n[real](target.md)"
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.line_number) for link in links] == [("target.md", 4)]
+
+
+def test_extract_links_keeps_indented_paragraph_and_list_links() -> None:
+    md = (
+        "A paragraph\n    [continuation](paragraph.md)\n\n"
+        "- list item\n    [continuation](list.md)\n\n"
+        "    [same list](list2.md)\n\n"
+        "      [nested code](missing.md)\n\n"
+        "[outside](outside.md)"
+    )
+    assert [link.target for link in extract_links(Path("README.md"), md)] == [
+        "paragraph.md",
+        "list.md",
+        "list2.md",
+        "outside.md",
+    ]
+
+
+def test_extract_links_respects_escaped_brackets() -> None:
+    md = r"\[literal](missing.md) [a\]b](target.md) \\[real](even.md)"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == [
+        "target.md",
+        "even.md",
+    ]
+
+
+def test_extract_links_skips_escaped_reference_uses() -> None:
+    md = "[ref]: valid.md\n\n" + r"\[ref] [ref]"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["valid.md"]
