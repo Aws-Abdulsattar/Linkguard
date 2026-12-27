@@ -11,7 +11,7 @@ from linkguard import __version__
 from linkguard.models import CheckResult, LinkRef, LinkStatus
 from linkguard.parser import extract_anchors, extract_links
 
-_SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build"}
+_SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", "vendor"}
 _USER_AGENT = f"linkguard-cli/{__version__} (+https://github.com/Aws-Abdulsattar/Linkguard)"
 
 
@@ -25,12 +25,12 @@ class _RedirectTracker(urllib.request.HTTPRedirectHandler):
         if code in (301, 308) and self.permanent_redirect_code is None:
             self.permanent_redirect_code = code
         return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 def find_markdown_files(root: Path) -> list[Path]:
     """Recursively find Markdown files under root, skipping common build/venv dirs."""
     if root.is_file():
         return [root] if root.suffix.lower() in {".md", ".markdown"} else []
+
+    _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", "vendor"}
 
     files: list[Path] = []
     for path in sorted(root.rglob("*")):
