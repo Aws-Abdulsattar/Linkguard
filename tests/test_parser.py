@@ -296,6 +296,46 @@ def test_labels_do_not_span_blocks(boundary: str) -> None:
     assert [link.target for link in extract_links(Path("README.md"), md)] == ["yes.md"]
 
 
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "| Key | Does |\n| --- | --- |\n| ` | x |\n| b | [g](a.md) |\n| ` | y |",
+        "Key | Does\n--- | ---\n` | x\nb | [g](a.md)\n` | y",
+        "> | Key | Does |\n> | --- | --- |\n> | ` | [g](a.md) |\n> | ` | y |",
+        "| Key | Does |\n| --- | --- |\n| ``x`` | [g](a.md) |\n| ``y`` | z |",
+        "Press ``x`` or see\n[g](a.md) and\npress ``y``.",
+        "Press ``x``, see [g](a.md), press ``y``.",
+        "Press `` ` `` or see [g](a.md) and `z`.",
+        "A \\` here, [g](a.md) and `z`.",
+    ],
+    ids=[
+        "table",
+        "table without outer pipes",
+        "quoted table",
+        "double backticks in a table",
+        "double backticks in a paragraph",
+        "double backticks on a line",
+        "code that holds a backtick",
+        "escaped backtick",
+    ],
+)
+def test_links_between_backticks_are_checked(markdown: str) -> None:
+    assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["a.md"]
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "``see [g](a.md)``",
+        "``a ` [g](a.md) b``",
+        "`a\n[g](a.md) b`",
+        "``a\n[g](a.md) ` b``",
+    ],
+)
+def test_links_inside_code_spans_are_skipped(markdown: str) -> None:
+    assert extract_links(Path("doc.md"), markdown) == []
+
+
 def test_nested_label_exclusions() -> None:
     md = (
         r"\[literal [brackets]](no.md) [outer [inner](yes.md)](no.md)"

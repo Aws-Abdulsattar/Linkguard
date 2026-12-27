@@ -43,7 +43,8 @@ _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _SETEXT_RE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 # The info string after a backtick fence cannot hold a backtick: "```code```" is inline code.
 _FENCE_RE = re.compile(r"^\s*(?P<marker>`{3,}(?!.*`)|~{3,})(?P<info>.*)$")
-_INLINE_CODE_RE = re.compile(r"`[^`]+`")
+# A code span ends at the next run of as many backticks as it started with.
+_INLINE_CODE_RE = re.compile(r"(?<![\\`])(?P<ticks>`+)(?!`)(?s:.+?)(?<!`)(?P=ticks)(?!`)")
 # Resolve images before links so a badge can mix inline and reference targets.
 _HEADING_TARGET = rf"(?:(?P<inline>{_DESTINATION})|\[(?P<ref>{_LINK_LABEL})\])"
 _HEADING_IMAGE_RE = re.compile(
@@ -117,6 +118,7 @@ def slugify_heading(heading: str, *, definitions: dict[str, str] | None = None) 
     text = _HEADING_LINK_RE.sub(visible, text)
     # Leave code spans literal, including any apparent tags, entities and underscores.
     parts = re.split(f"({_INLINE_CODE_RE.pattern})", text)
+    del parts[2::3]  # the backtick runs that split() captures
     for i in range(0, len(parts), 2):
         plain = _HEADING_TAG_RE.sub("", parts[i])
         parts[i] = html.unescape(_EMPHASIS_RE.sub(r"\2", plain))
@@ -314,6 +316,8 @@ def _strip_html_comments(markdown_text: str) -> str:
 
 _LIST_MARKER_RE = re.compile(r"^( *)(?:[-+*]|\d{1,9}[.)]) +")
 _THEMATIC_BREAK_RE = re.compile(r"^ {0,3}(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})$")
+# The row below a table's header, such as "| --- | :-: |". The outer pipes are optional.
+_TABLE_DELIMITER_RE = re.compile(r"^\|?(?: *:?-+:? *\|)+(?: *:?-+:?)? *$")
 
 
 def _link_content_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
@@ -383,9 +387,14 @@ def _reference_definitions(lines: Iterable[tuple[int, str]]) -> dict[str, str]:
 
 
 def _inline_lines(lines: list[tuple[int, str]]) -> Iterator[tuple[int, str, bool]]:
-    """Strip code spans within each paragraph, preserving the original line numbers."""
+    """Strip code spans within each paragraph, preserving the original line numbers.
+
+    A table row is a paragraph of its own, because nothing in it runs on to the next row.
+    """
     paragraph: list[str] = []
     first = 0
+    previous = 0
+    in_table = False
 
     def flush() -> Iterator[tuple[int, str, bool]]:
         text = _INLINE_CODE_RE.sub(lambda m: "\n" * m[0].count("\n"), "\n".join(paragraph))
@@ -394,8 +403,15 @@ def _inline_lines(lines: list[tuple[int, str]]) -> Iterator[tuple[int, str, bool
         paragraph.clear()
 
     for number, line in lines:
+        if number != previous + 1 or _LIST_MARKER_RE.match(line):
+            in_table = False
+        row = line.lstrip(" >")
+        in_table = in_table or _TABLE_DELIMITER_RE.match(row) is not None
+        previous = number
         separate = (
-            _HEADING_RE.match(line)
+            in_table
+            or row.startswith("|")
+            or _HEADING_RE.match(line)
             or _THEMATIC_BREAK_RE.match(line)
             or _SETEXT_RE.match(line)
             or _REFERENCE_DEF_RE.match(line)
