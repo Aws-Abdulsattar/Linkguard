@@ -2,7 +2,7 @@
 
 import html
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -35,12 +35,16 @@ _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _SETEXT_RE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _INLINE_CODE_RE = re.compile(r"`[^`]+`")
-# Match code first so link syntax inside it stays literal. A badge must match
-# before its inner image, otherwise the outer link destination would survive.
-_HEADING_INLINE_RE = re.compile(
-    rf"(?P<code>{_INLINE_CODE_RE.pattern})|{_BADGE_RE.pattern}"
-    rf"|!\[[^\]]*\]{_DESTINATION}|\[(?P<label>[^\]]*)\]{_DESTINATION}"
+# Resolve images before links so a badge can mix inline and reference targets.
+_HEADING_TARGET = rf"(?:(?P<inline>{_DESTINATION})|\[(?P<ref>{_LINK_LABEL})\])"
+_HEADING_IMAGE_RE = re.compile(
+    rf"(?P<code>{_INLINE_CODE_RE.pattern})|!\[(?P<label>{_LINK_LABEL})\]{_HEADING_TARGET}?"
 )
+_HEADING_LINK_RE = re.compile(
+    rf"(?P<code>{_INLINE_CODE_RE.pattern})|\[(?P<label>{_LINK_LABEL})\]{_HEADING_TARGET}"
+)
+_HEADING_TAG_RE = re.compile(r"""</?[a-zA-Z][\w-]*(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>""")
+_EMPHASIS_RE = re.compile(r"(?<![\w\\])(_{1,2})(?![_\s])(.+?)(?<![\s_])\1(?!\w)")
 # Explicit anchors: attr_list "{#custom-id}", HTML id=/name= attributes,
 # and footnote definitions "[^1]:" (rendered as #fn:1 by MkDocs/Python-Markdown).
 _ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
@@ -59,13 +63,31 @@ _REFERENCE_DEF_RE = re.compile(
 _REFERENCE_USE_RE = re.compile(rf"!?(\[({_LINK_LABEL})\])(\[({_LINK_LABEL})\])?")
 
 
-def slugify_heading(heading: str) -> str:
-    """Convert a Markdown heading to a GitHub-style anchor slug."""
-    # GitHub uses the link label but no text from images (including alt text).
-    text = _HEADING_INLINE_RE.sub(r"\g<code>\g<label>", heading.strip()).lower()
-    # Remove inline markdown formatting like `code` or **bold**.
-    # Underscores stay: GitHub keeps them in anchors (snake_case).
-    text = re.sub(r"[`*~]", "", text)
+def _reference_label(label: str) -> str:
+    return " ".join(label.split()).casefold()
+
+
+def slugify_heading(heading: str, *, definitions: dict[str, str] | None = None) -> str:
+    """Convert a heading to a GitHub-style slug, checking references when given a document."""
+
+    def visible(match: re.Match[str]) -> str:
+        if match["code"] or _escaped_opening_bracket(match.string, match.start()):
+            return match[0]
+        if not match["inline"] and definitions is not None:
+            label = _reference_label(match["ref"] or match["label"])
+            if label not in definitions:
+                return match[0]
+        # Keep the image's punctuation until after strip() so adjacent spaces survive.
+        return "!" if match[0].startswith("!") else match["label"]
+
+    text = _HEADING_IMAGE_RE.sub(visible, heading)
+    text = _HEADING_LINK_RE.sub(visible, text)
+    # Leave code spans literal, including any apparent tags, entities and underscores.
+    parts = re.split(f"({_INLINE_CODE_RE.pattern})", text)
+    for i in range(0, len(parts), 2):
+        plain = _HEADING_TAG_RE.sub("", parts[i])
+        parts[i] = html.unescape(_EMPHASIS_RE.sub(r"\2", plain))
+    text = "".join(parts).strip().lower()
     # Keep word characters, spaces, and hyphens
     text = re.sub(r"[^\w\s-]", "", text)
     # Each space becomes a hyphen, as on GitHub: punctuation between
@@ -93,6 +115,10 @@ def extract_anchors(markdown_text: str) -> set[str]:
     html_lines: list[str] = []
     counts: dict[str, int] = {}
     in_fence = False
+    definitions = {}
+    if "]:" in markdown_text:
+        lines = _strip_html_comments(markdown_text).splitlines()
+        definitions = _reference_definitions(_link_content_lines(lines))
 
     previous = ""
     for line in markdown_text.splitlines():
@@ -123,7 +149,7 @@ def extract_anchors(markdown_text: str) -> set[str]:
         previous = ""
 
         heading = _ATTR_ID_RE.sub("", heading_text)
-        base = slugify_heading(heading)
+        base = slugify_heading(heading, definitions=definitions)
         if not base:
             continue
 
@@ -247,21 +273,24 @@ def _escaped_opening_bracket(text: str, start: int) -> bool:
     return (start - preceding - 1) % 2 == 1
 
 
-def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
-    """Extract links from Markdown text, skipping code blocks and HTML comments."""
-    links: list[LinkRef] = []
-    lines = list(_link_content_lines(_strip_html_comments(markdown_text).splitlines()))
+def _reference_definitions(lines: Iterable[tuple[int, str]]) -> dict[str, str]:
+    """Resolve references anywhere in the document, including after their use."""
     definitions: dict[str, str] = {}
-
-    # Collect definitions first so shortcut references can resolve regardless
-    # of whether their definition appears before or after the usage.
     for _, line in lines:
         cleaned = _INLINE_CODE_RE.sub("", line)
         definition = _REFERENCE_DEF_RE.match(cleaned)
         if definition:
-            label = " ".join(definition.group(1).split()).casefold()
+            label = _reference_label(definition.group(1))
             target = (definition.group(2) or definition.group(3)).strip()
             definitions[label] = target
+    return definitions
+
+
+def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
+    """Extract links from Markdown text, skipping code blocks and HTML comments."""
+    links: list[LinkRef] = []
+    lines = list(_link_content_lines(_strip_html_comments(markdown_text).splitlines()))
+    definitions = _reference_definitions(lines)
 
     for line_number, line in lines:
         cleaned = _INLINE_CODE_RE.sub("", line)
@@ -296,7 +325,7 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
             label_text = reference.group(4)
             if not label_text:
                 label_text = reference.group(2)
-            label = " ".join(label_text.split()).casefold()
+            label = _reference_label(label_text)
             target = definitions.get(label)
             if target is not None:
                 raw_matches.append((reference.start(), target))

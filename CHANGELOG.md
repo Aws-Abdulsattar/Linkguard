@@ -8,6 +8,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Build heading anchors from visible text, ignoring HTML tags, emphasis marks and reference targets while preserving identifiers and code (#64).
 - Skip links in indented Markdown code and respect escaped link-label brackets, while retaining paragraph and list continuations (#79).
 - Read complete angle-bracket destinations that contain parentheses and ignore parenthesised reference definitions (#81).
 - Recognize `id` and `name` anchors on any HTML element so links to terms, spans, and other elements pass validation (#57).

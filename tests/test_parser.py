@@ -33,6 +33,60 @@ def test_linked_heading_shares_the_plain_heading_counter() -> None:
     assert extract_anchors("## [Usage](docs.md)\n## Usage") == {"usage", "usage-1"}
 
 
+def test_heading_tags_and_entities_use_the_visible_text() -> None:
+    assert slugify_heading('Style Guide <span id="x"></span>') == "style-guide"
+    assert slugify_heading('A <em title="x > y">caf&eacute;</em>') == "a-café"
+    assert slugify_heading("Tom &amp; Jerry") == "tom--jerry"
+    assert slugify_heading("&lt;tag&gt; &#38; Tea") == "tag--tea"
+    assert extract_anchors('## <span id="old">Guide</span>\n## Guide') == {
+        "old",
+        "guide",
+        "guide-1",
+    }
+
+
+def test_heading_emphasis_preserves_identifiers_and_literal_code() -> None:
+    assert slugify_heading("_Quick start_ and __snake_case__") == "quick-start-and-snake_case"
+    assert slugify_heading("a_b_c and foo__bar__baz") == "a_b_c-and-foo__bar__baz"
+    assert slugify_heading("`_x_ <em> &amp;` and _x_") == "_x_-em-amp-and-x"
+    assert slugify_heading("See <https://example.com>") == "see-httpsexamplecom"
+
+
+def test_heading_references_use_definitions_even_when_they_follow_the_heading() -> None:
+    md = """## Read [_the guide_][My   Docs]
+Status [![CI][badge]][build]
+============================
+## ![CI][badge] News
+## Build [![CI](ci.svg)][build]
+## [Not linked][missing]
+
+[my docs]: guide.md
+[badge]: ci.svg
+[build]: run.md
+"""
+    assert extract_anchors(md) == {
+        "read-the-guide",
+        "status-",
+        "-news",
+        "build-",
+        "not-linkedmissing",
+    }
+
+
+def test_heading_shortcut_images_and_literal_references() -> None:
+    md = """[Logo]: logo.svg
+
+## ![Logo] Home
+## Home ![Logo][]
+## `[Docs][ref]` and [Text][ref]
+
+```
+[ref]: hidden.md
+```
+"""
+    assert extract_anchors(md) == {"-home", "home-", "docsref-and-textref"}
+
+
 def test_extract_anchors_handles_duplicates_and_fences() -> None:
     md = """# Overview
 ## Usage
