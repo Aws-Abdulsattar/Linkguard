@@ -112,8 +112,9 @@ def test_malformed_config_is_reported(tmp_path: Path, capsys) -> None:
 def test_multiline_link_redirect_updates_the_destination_line(tmp_path: Path) -> None:
     doc = tmp_path / "readme.md"
     doc.write_text("[a long\nlabel](https://example.org/old 'Guide')\n", encoding="utf-8")
-    (link,) = extract_links(doc, doc.read_text(encoding="utf-8"))
-    assert link.line_number == 1
+    links = extract_links(doc, doc.read_text(encoding="utf-8"))
+    assert [(link.target, link.line_number) for link in links] == [("https://example.org/old", 1)]
+    link = links[0]
     result = CheckResult(link, LinkStatus.REDIRECT, final_url="https://example.org/new")
     assert apply_redirect_fixes([result]) == 1
     assert doc.read_text(encoding="utf-8") == "[a long\nlabel](https://example.org/new 'Guide')\n"
