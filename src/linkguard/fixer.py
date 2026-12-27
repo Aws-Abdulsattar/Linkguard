@@ -26,7 +26,7 @@ def apply_redirect_fixes(results: list[CheckResult]) -> int:
 
         file_changed = False
         for res in file_results:
-            idx = res.link.line_number - 1
+            idx = (res.link.target_line or res.link.line_number) - 1
             if not (0 <= idx < len(lines)):
                 continue
             old_target = res.link.raw_target or res.link.target

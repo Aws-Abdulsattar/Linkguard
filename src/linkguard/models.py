@@ -23,6 +23,7 @@ class LinkRef:
     target: str
     is_external: bool
     raw_target: str | None = None
+    target_line: int | None = None  # when a multiline label starts on an earlier line
 
 
 @dataclass(frozen=True)

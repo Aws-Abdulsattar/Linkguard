@@ -31,7 +31,9 @@ Summary: 12 ok, 1 redirects, 1 broken, 0 skipped.
 
 - **Markdown autolinks:** Checks HTTP and HTTPS URLs in angle brackets, such as `<https://example.com/docs>`. Email addresses and examples in code spans or fenced blocks are skipped.
 - **Internal link & anchor checks:** Verifies relative file paths, images, and GitHub-style `#heading` anchors.
-  Angle brackets preserve parentheses in the target, as in `[Guide](<docs(v2).md> "Title")`.
+  Labels can span lines and contain balanced brackets, as in `[@dependabot[bot]](updates.md)`.
+  Angle brackets preserve spaces and parentheses in the target, as in `[Guide](<docs v2(1).md> 'Title')`.
+  Single-quoted, double-quoted and parenthesized titles are separate from the path.
   HTML `id` and `name` attributes on any element also count as anchors.
   Heading anchors keep inline link labels and omit images. For example, `## [Guide](docs.md)` gives `#guide` and `## Title [![CI](badge.svg)](ci-url)` gives `#title-`.
   Defined reference links use their labels too. HTML tags and emphasis markers drop out, entities are decoded, and underscores in names like `snake_case` stay.

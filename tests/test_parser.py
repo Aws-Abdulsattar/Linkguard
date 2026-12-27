@@ -158,6 +158,60 @@ def test_extract_links_handles_titles_line_edges_and_crlf() -> None:
     ]
 
 
+def test_inline_links_keep_balanced_labels_and_separate_the_title() -> None:
+    md = (
+        "[@dependabot[bot]](bot.md) [a [b [c]]](<my file.md> 'Title')\n"
+        "![alt](img(1).png (preview)) [x](foo.md 'a title') [y](bar.md (Title))\n"
+        r"[z](<https://example.com/a> 'it\'s here') [w](ok.md (escaped \) here))"
+    )
+    links = extract_links(Path("README.md"), md)
+    assert [link.target for link in links] == [
+        "bot.md",
+        "my file.md",
+        "img(1).png",
+        "foo.md",
+        "bar.md",
+        "https://example.com/a",
+        "ok.md",
+    ]
+
+
+def test_multiline_labels_keep_line_numbers_and_following_links() -> None:
+    md = "[start](a.md) [see [the]\r\nfull\r\nguide](<docs v2.md> 'title') [end](b.md)\n"
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.line_number) for link in links] == [
+        ("a.md", 1),
+        ("docs v2.md", 1),
+        ("b.md", 3),
+    ]
+
+
+@pytest.mark.parametrize(
+    "boundary", ["", "## Heading", "- next item", "---", "[ref]: target.md", "~~~\ncode\n~~~"]
+)
+def test_labels_do_not_span_blocks(boundary: str) -> None:
+    md = f"[start\n{boundary}\nend](no.md) [yes](yes.md)"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["yes.md"]
+
+
+def test_nested_label_exclusions() -> None:
+    md = (
+        r"\[literal [brackets]](no.md) [outer [inner](yes.md)](no.md)"
+        "\n"
+        "[title](no.md 'unfinished) [another](no.md (unfinished)\n"
+        "[ref][label]\n[label]: ref.md"
+    )
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["yes.md", "ref.md"]
+
+
+def test_wrapped_code_quoted_blocks_and_titles_do_not_create_links() -> None:
+    md = (
+        "`[example\ncode](no.md)` [real\nlink](yes.md 'see [ref]')\n"
+        "[separate\n> paragraph](no.md)\n\n[ref]: other.md"
+    )
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["yes.md"]
+
+
 def test_ignore_email_non_links_and_autolinks_in_code() -> None:
     md = """<someone@example.com> <mailto:someone@example.com> <div> <your-token>
 <https://example.com/has spaces> and `<https://example.com/inline>`

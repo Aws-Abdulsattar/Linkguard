@@ -10,21 +10,17 @@ from linkguard.models import LinkRef
 
 # Backslash escapes ASCII punctuation or a space inside a destination.
 _ESCAPE_CHAR = r"[!-/:-@\[-`{-~ ]"
+_TITLE = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))"""
 # An angle-bracket destination ends at ">", even if it contains parentheses.
 # For bare destinations, prefer one level of balanced parentheses and retain
 # the original first-')' fallback when the closing delimiter is missing.
 _DESTINATION = (
     rf"\((<[^<>\r\n]*>|(?!<)(?:(?:\\{_ESCAPE_CHAR}|[^()\s]|\((?:\\{_ESCAPE_CHAR}|[^()\s])*\))+"
-    rf'|(?:\\{_ESCAPE_CHAR}|[^)\s])+))(?:\s+"[^"]*")?\)'
+    rf"|(?:\\{_ESCAPE_CHAR}|[^)\s])+))(?:\s+{_TITLE})?\)"
 )
 _LINK_LABEL = r"(?:\\.|[^\\\]])*"
-# Match links/images and autolinks in one pass so [text](<https://...>) counts once.
-_MD_LINK_RE = re.compile(
-    rf"!?\[{_LINK_LABEL}\]{_DESTINATION}|(?<!\\)<(https?://[^\s<>]+)>",
-    re.IGNORECASE,
-)
-# Badge: an image inside a link, [![alt](image)](target). Both targets count.
-_BADGE_RE = re.compile(rf"\[!\[{_LINK_LABEL}\]{_DESTINATION}\]{_DESTINATION}")
+_DESTINATION_RE = re.compile(_DESTINATION)
+_INLINE_TOKEN_RE = re.compile(r"\\.|!?\[|\]|<(https?://[^\s<>]+)>", re.IGNORECASE)
 # Matches HTML anchor tags: <a href="..."> or <a href='...'>
 # Requires whitespace before href so attributes like data-href are ignored.
 _HTML_LINK_RE = re.compile(
@@ -319,6 +315,72 @@ def _reference_definitions(lines: Iterable[tuple[int, str]]) -> dict[str, str]:
     return definitions
 
 
+def _inline_lines(lines: list[tuple[int, str]]) -> Iterator[tuple[int, str, bool]]:
+    """Strip code spans within each paragraph, preserving the original line numbers."""
+    paragraph: list[str] = []
+    first = 0
+
+    def flush() -> Iterator[tuple[int, str, bool]]:
+        text = _INLINE_CODE_RE.sub(lambda m: "\n" * m[0].count("\n"), "\n".join(paragraph))
+        for offset, cleaned in enumerate(text.split("\n")):
+            yield first + offset, cleaned, offset == 0
+        paragraph.clear()
+
+    for number, line in lines:
+        separate = (
+            _HEADING_RE.match(line)
+            or _THEMATIC_BREAK_RE.match(line)
+            or _SETEXT_RE.match(line)
+            or _REFERENCE_DEF_RE.match(line)
+        )
+        if paragraph and (
+            number != first + len(paragraph)  # blank line or skipped code block
+            or separate
+            or _LIST_MARKER_RE.match(line)
+            or line.lstrip().startswith(">") != paragraph[-1].lstrip().startswith(">")
+        ):
+            yield from flush()
+        if not paragraph:
+            first = number
+        paragraph.append(line)
+        if separate:
+            yield from flush()
+    if paragraph:
+        yield from flush()
+
+
+def _inline_links(
+    text: str, number: int, openings: list[tuple[int, bool]]
+) -> tuple[list[tuple[int, str, int]], str]:
+    """Match balanced labels, keeping their start line across paragraph continuations."""
+    matches = []
+    remainder = []
+    end = 0
+    for token in _INLINE_TOKEN_RE.finditer(text):
+        if token.start() < end or token[0].startswith("\\"):
+            continue  # inside a destination or title, or escaped punctuation
+        if token[1]:
+            matches.append((token.start(), token[1], number))
+            openings.clear()
+        elif token[0].endswith("["):
+            openings.append((number, token[0] == "!["))
+        elif openings:
+            start_line, image = openings.pop()
+            destination = _DESTINATION_RE.match(text, token.end())
+            if destination:
+                matches.append((token.start(), destination[1].strip("<>"), start_line))
+                # Don't read HTML or references inside the target or title. Keep the
+                # opening parenthesis so reference matching recognises an inline link.
+                remainder.append(text[end : destination.start() + 1])
+                remainder.append(" " * (len(destination[0]) - 1))
+                end = destination.end()
+                # A link can wrap an image (a badge), but not another link.
+                if not image:
+                    openings.clear()
+    remainder.append(text[end:])
+    return matches, "".join(remainder)
+
+
 def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
     """Extract links from Markdown text, skipping code blocks and HTML comments."""
     links: list[LinkRef] = []
@@ -326,34 +388,22 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
     lines = list(_link_content_lines(text.splitlines()))
     definitions = _reference_definitions(lines)
 
-    for line_number, line in lines:
-        cleaned = _INLINE_CODE_RE.sub("", line)
-        raw_matches: list[tuple[int, str]] = []
-        badge_spans: list[tuple[int, int]] = []
-        for match in _BADGE_RE.finditer(cleaned):
-            if _escaped_opening_bracket(cleaned, match.start()):
-                continue
-            badge_spans.append(match.span())
-            raw_matches.append((match.start(), match.group(1).strip("<>")))
-            raw_matches.append((match.start() + 1, match.group(2).strip("<>")))
-        raw_matches.extend(
-            (match.start(), (match.group(1) or match.group(2)).strip("<>"))
-            for match in _MD_LINK_RE.finditer(cleaned)
-            if not _escaped_opening_bracket(cleaned, match.start())
-            and not any(start <= match.start() < end for start, end in badge_spans)
-        )
+    openings: list[tuple[int, bool]] = []
+    for line_number, cleaned, new_paragraph in _inline_lines(lines):
+        if new_paragraph:
+            openings.clear()
+        if _REFERENCE_DEF_RE.match(cleaned):
+            continue  # definitions are metadata, not usages
+        raw_matches, cleaned = _inline_links(cleaned, line_number, openings)
         for pattern in (_HTML_LINK_RE, _HTML_IMAGE_RE):
             for match in pattern.finditer(cleaned):
                 target = match.group(1) if match.group(1) is not None else match.group(2)
-                raw_matches.append((match.start(), target.strip()))
-        # Reference definitions are metadata, not link usages.
-        if _REFERENCE_DEF_RE.match(cleaned):
-            continue
+                raw_matches.append((match.start(), target.strip(), line_number))
 
         for reference in _REFERENCE_USE_RE.finditer(cleaned):
             if _escaped_opening_bracket(cleaned, reference.start()):
                 continue
-            # Inline links are already handled by _MD_LINK_RE.
+            # Inline links are already handled by _inline_links.
             if reference.end() < len(cleaned) and cleaned[reference.end()] == "(":
                 continue
             label_text = reference.group(4)
@@ -362,11 +412,11 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
             label = _reference_label(label_text)
             target = definitions.get(label)
             if target is not None:
-                raw_matches.append((reference.start(), target))
+                raw_matches.append((reference.start(), target, line_number))
 
         raw_matches.sort(key=lambda item: item[0])
 
-        for _, raw_target in raw_matches:
+        for _, raw_target, start_line in raw_matches:
             target = html.unescape(re.sub(rf"\\(?={_ESCAPE_CHAR})", "", raw_target))
             is_external = target.lower().startswith(("http://", "https://"))
             if not target or target.startswith("//"):
@@ -376,7 +426,8 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
             links.append(
                 LinkRef(
                     source_file=file_path,
-                    line_number=line_number,
+                    line_number=start_line,
+                    target_line=line_number if start_line != line_number else None,
                     target=target,
                     is_external=is_external,
                     raw_target=raw_target if raw_target != target else None,
