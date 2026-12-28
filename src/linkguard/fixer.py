@@ -11,7 +11,13 @@ def apply_redirect_fixes(results: list[CheckResult]) -> int:
     by_file: dict[Path, list[CheckResult]] = defaultdict(list)
     for result in results:
         if (
-            result.status == LinkStatus.REDIRECT
+            (
+                result.status == LinkStatus.REDIRECT
+                or (
+                    result.status == LinkStatus.REVIEW
+                    and result.permanent_redirect_code is not None
+                )
+            )
             and result.final_url
             and result.link.line_number > 0
         ):

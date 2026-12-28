@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Report external `#fragment` links as `[REVIEW]` when the anchor is missing from, or cannot be confirmed in, the destination HTML, instead of calling them broken. Permanent redirects keep their fragment when rewritten with `--fix-redirects`, while the review warning remains visible (#52).
+
 ### Fixed
 
 - Check inline links with nested brackets, multiline labels and single-quoted or parenthesized titles. Redirect fixes use the destination line even when the label starts earlier (#66).

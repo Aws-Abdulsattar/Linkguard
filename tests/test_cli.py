@@ -93,6 +93,41 @@ def test_cli_fix_redirects_rewrites_entity_encoded_destination(tmp_path: Path, c
     assert readme.read_text(encoding="utf-8") == f'[Moved]({new_target} "Title")\n'
 
 
+def test_cli_review_warning_does_not_fail_but_strict_redirect_does(tmp_path: Path, capsys) -> None:
+    readme = tmp_path / "README.md"
+    readme.write_text("[Setup](https://example.com/old#setup)\n", encoding="utf-8")
+
+    def fake_external(link, timeout=10.0):
+        return CheckResult(
+            link=link,
+            status=LinkStatus.REVIEW,
+            status_code=301,
+            final_url="https://example.com/new#setup",
+            message=(
+                "Permanent redirect (301) -> https://example.com/new#setup; "
+                "anchor #setup was not found at the destination; review it manually"
+            ),
+            permanent_redirect_code=301,
+        )
+
+    with patch("linkguard.checker.check_external_link", side_effect=fake_external):
+        assert main([str(tmp_path), "--github-annotations"]) == 0
+        captured = capsys.readouterr()
+        assert "[REVIEW]" in captured.out
+        assert "1 reviews" in captured.out
+        assert "::warning file=" in captured.out
+
+        assert main([str(tmp_path), "--strict-redirects"]) == 1
+        capsys.readouterr()
+
+        assert main([str(tmp_path), "--strict-redirects", "--fix-redirects"]) == 0
+        captured = capsys.readouterr()
+        assert "[REVIEW]" in captured.out
+        assert "Fixed 1 redirected link(s)." in captured.out
+
+    assert readme.read_text(encoding="utf-8") == "[Setup](https://example.com/new#setup)\n"
+
+
 def test_cli_github_annotations(tmp_path: Path, capsys) -> None:
     readme = tmp_path / "README.md"
     readme.write_text("[Missing](./missing.md)\n", encoding="utf-8")

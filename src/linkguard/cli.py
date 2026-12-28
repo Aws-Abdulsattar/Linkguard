@@ -98,6 +98,7 @@ def _format_json(
                 "status_code": r.status_code,
                 "final_url": r.final_url,
                 "message": r.message,
+                "permanent_redirect_code": r.permanent_redirect_code,
             }
             for r in results
         ],
@@ -120,8 +121,10 @@ def _escape_annotation(value: object, *, property_value: bool = False) -> str:
 def _emit_github_annotations(
     broken: list[CheckResult],
     redirects: list[CheckResult],
+    reviews: list[CheckResult],
     *,
     strict_redirects: bool,
+    fix_redirects: bool,
 ) -> None:
     for r in broken:
         msg = r.message or "Broken link"
@@ -139,6 +142,19 @@ def _emit_github_annotations(
             f"line={r.link.line_number}::"
             f"Permanent redirect: {_escape_annotation(r.link.target)} -> "
             f"{_escape_annotation(dest)}"
+        )
+
+    for r in reviews:
+        review_level = (
+            "error"
+            if strict_redirects and r.permanent_redirect_code is not None and not fix_redirects
+            else "warning"
+        )
+        msg = r.message or "Review this link manually"
+        print(
+            f"::{review_level} file={_escape_annotation(r.link.source_file, property_value=True)},"
+            f"line={r.link.line_number}::"
+            f"Review: {_escape_annotation(r.link.target)}: {_escape_annotation(msg)}"
         )
 
 
@@ -206,6 +222,7 @@ def main(argv: list[str] | None = None) -> int:
 
     broken = [r for r in results if r.status == LinkStatus.BROKEN]
     redirects = [r for r in results if r.status == LinkStatus.REDIRECT]
+    reviews = [r for r in results if r.status == LinkStatus.REVIEW]
     ok_count = sum(1 for r in results if r.status == LinkStatus.OK)
     skipped_count = sum(1 for r in results if r.status == LinkStatus.SKIPPED)
 
@@ -232,13 +249,19 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{tag} {r.link.source_file}:{r.link.line_number} -> {r.link.target}")
             if r.message:
                 print(f"           {r.message}")
+        for r in reviews:
+            print(f"[REVIEW]   {r.link.source_file}:{r.link.line_number} -> {r.link.target}")
+            if r.message:
+                print(f"           {r.message}")
 
         if github_annotations:
             remaining_redirects = [] if args.fix_redirects else redirects
             _emit_github_annotations(
                 broken,
                 remaining_redirects,
+                reviews,
                 strict_redirects=strict_redirects,
+                fix_redirects=args.fix_redirects,
             )
 
         if fixed_count:
@@ -246,10 +269,16 @@ def main(argv: list[str] | None = None) -> int:
 
         print(
             f"\nSummary: {ok_count} ok, {len(redirects)} redirects, "
-            f"{len(broken)} broken, {skipped_count} skipped."
+            f"{len(broken)} broken, {len(reviews)} reviews, {skipped_count} skipped."
         )
 
-    unfixed_redirects = [r for r in redirects if not (args.fix_redirects and r.final_url)]
+    permanent_redirects = [
+        r
+        for r in results
+        if r.status == LinkStatus.REDIRECT
+        or (r.status == LinkStatus.REVIEW and r.permanent_redirect_code is not None)
+    ]
+    unfixed_redirects = [r for r in permanent_redirects if not (args.fix_redirects and r.final_url)]
     if broken or (strict_redirects and unfixed_redirects) or (fail_on_empty and warning):
         return 1
     return 0

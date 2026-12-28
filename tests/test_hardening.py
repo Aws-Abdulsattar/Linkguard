@@ -61,7 +61,7 @@ def test_no_markdown_files_passes_with_a_warning(tmp_path: Path, capsys) -> None
     assert "[WARNING]" in captured.out
     assert "No Markdown files found" in captured.out
     assert "nothing was checked" in captured.out
-    assert "0 ok, 0 redirects, 0 broken, 0 skipped" in captured.out
+    assert "0 ok, 0 redirects, 0 broken, 0 reviews, 0 skipped" in captured.out
 
 
 def test_no_markdown_files_json_reports_files_scanned(tmp_path: Path, capsys) -> None:

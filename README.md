@@ -24,7 +24,7 @@ $ linkguard . --fix-redirects
 
 Fixed 1 redirected link(s).
 
-Summary: 12 ok, 1 redirects, 1 broken, 0 skipped.
+Summary: 12 ok, 1 redirects, 1 broken, 0 reviews, 0 skipped.
 ```
 
 ## Features
@@ -39,6 +39,7 @@ Summary: 12 ok, 1 redirects, 1 broken, 0 skipped.
   Defined reference links use their labels too. HTML tags and emphasis markers drop out, entities are decoded, and underscores in names like `snake_case` stay.
 - **HTML images:** Checks single- and double-quoted `src` values in `<img>` tags alongside Markdown images.
 - **Redirect detection:** Flags `301`/`308` permanent redirects and prints the final destination URL so you can update stale links before they break.
+- **External anchor review:** When an external link carries a `#fragment`, Linkguard fetches the destination HTML and looks for a matching `id` or `name`. A missing or unconfirmable anchor is reported as `[REVIEW]`, not broken, because headings may render client-side. `--fix-redirects` still rewrites a permanent redirect and preserves the fragment, while leaving the review warning visible. Fragments into non-HTML files are only flagged after a permanent redirect.
 - **Zero runtime dependencies:** Uses Python 3.11+ standard library only for fast installs in CI.
 - **CI & GitHub Action ready:** Exits with code `1` on failures and supports `--json` output.
 - **Tested on real repositories:** See [real-repository testing](./docs/real-repository-testing.md) for results on httpx, the Rust Book, mkdocs-material, and more—including the known limits.
@@ -139,7 +140,8 @@ repos:
 
 ## Exit codes
 
-- `0` — clean (redirects only fail with `--strict-redirects`). A scan
+- `0` — clean (redirects only fail with `--strict-redirects`, and
+  `[REVIEW]` anchor warnings do not fail on their own). A scan
   that finds no Markdown files also passes by default (use
   `--fail-on-empty` to make it exit `1`), with a `[WARNING]` that
   nothing was checked (JSON output reports `files_scanned` and

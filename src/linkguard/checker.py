@@ -4,8 +4,10 @@ import re
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from linkguard import __version__
 from linkguard.models import CheckResult, LinkRef, LinkStatus
@@ -13,6 +15,30 @@ from linkguard.parser import extract_anchors, extract_links
 
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build"}
 _USER_AGENT = f"linkguard-cli/{__version__} (+https://github.com/Aws-Abdulsattar/Linkguard)"
+_MAX_HTML_BYTES = 2_000_000
+
+
+@dataclass(frozen=True)
+class _AnchorLookup:
+    """Result of looking for a fragment target in a fetched destination."""
+
+    anchors: set[str] | None
+    complete: bool = True
+    reason: str = ""
+    not_html: bool = False
+
+
+class _HTMLAnchorParser(HTMLParser):
+    """Collect exact ``id`` and ``name`` fragment targets from HTML."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.anchors: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for key, value in attrs:
+            if key in {"id", "name"} and value:
+                self.anchors.add(value)
 
 
 class _RedirectTracker(urllib.request.HTTPRedirectHandler):
@@ -117,6 +143,122 @@ def _request_url(url: str, method: str, timeout: float) -> tuple[int, str, int |
         return resp.status, resp.geturl(), tracker.permanent_redirect_code
 
 
+def _fragment_to_verify(url: str) -> tuple[str, str] | None:
+    """Return ``(raw, decoded)`` for a fragment worth checking, if any."""
+    raw_fragment = urlsplit(url).fragment
+    fragment = unquote(raw_fragment)
+    if not fragment or fragment.lower() in {"top", "user-content-top"}:
+        return None
+    # GitHub line anchors and browser text fragments are not heading ids.
+    if re.fullmatch(r"L\d+(?:-L\d+)?", fragment) or fragment.startswith(":~:"):
+        return None
+    return raw_fragment, fragment
+
+
+def _fragment_candidates(fragment: str) -> set[str]:
+    candidates = {fragment}
+    # GitHub renders Markdown heading ids with this prefix while links
+    # normally use the bare slug. The reverse is not equivalent: a link
+    # written with the prefix only matches that exact id in a browser.
+    if not fragment.startswith("user-content-"):
+        candidates.add(f"user-content-{fragment}")
+    return candidates
+
+
+def _html_anchors(body: bytes, content_type: str) -> set[str] | None:
+    """Extract fragment targets, or return None when the body is not HTML."""
+    media_type = content_type.partition(";")[0].strip().lower()
+    if media_type not in {"text/html", "application/xhtml+xml", ""}:
+        return None
+    if not media_type and not re.match(rb"\s*(?:<!doctype\s+html|<html\b)", body, re.I):
+        return None
+
+    charset_match = re.search(r"charset=([^\s;]+)", content_type, re.I)
+    charset = charset_match.group(1).strip("\"'") if charset_match else "utf-8"
+    try:
+        text = body.decode(charset, errors="replace")
+    except LookupError:
+        text = body.decode("utf-8", errors="replace")
+
+    parser = _HTMLAnchorParser()
+    parser.feed(text)
+    parser.close()
+    return parser.anchors
+
+
+def _fetch_anchor_lookup(url: str, timeout: float) -> _AnchorLookup:
+    """Fetch a destination page and collect its HTML fragment targets."""
+    tracker = _RedirectTracker()
+    opener = urllib.request.build_opener(tracker)
+    req = urllib.request.Request(
+        url,
+        method="GET",
+        headers={
+            "User-Agent": _USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+        },
+    )
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            body = resp.read(_MAX_HTML_BYTES + 1)
+            content_type = resp.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as exc:
+        return _AnchorLookup(None, reason=f"destination returned HTTP {exc.code} to GET")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return _AnchorLookup(None, reason=f"destination could not be fetched: {exc}")
+
+    anchors = _html_anchors(body[:_MAX_HTML_BYTES], content_type)
+    if anchors is None:
+        return _AnchorLookup(None, reason="destination is not HTML", not_html=True)
+    return _AnchorLookup(anchors, complete=len(body) <= _MAX_HTML_BYTES)
+
+
+def _external_anchor_issue(
+    url: str,
+    final_url: str,
+    timeout: float,
+    *,
+    permanent_redirect: bool,
+) -> str | None:
+    """Describe why an external fragment needs review, or None if it checks out."""
+    # A redirect target may name its own fragment; otherwise final_url
+    # already carries the written fragment forward.
+    fragment_info = _fragment_to_verify(final_url)
+    if fragment_info is None:
+        return None
+    _, fragment = fragment_info
+    lookup = _fetch_anchor_lookup(url, timeout)
+
+    if lookup.anchors is not None:
+        if _fragment_candidates(fragment) & lookup.anchors:
+            return None
+        if lookup.complete:
+            return (
+                f"anchor #{fragment} was not found at the destination; "
+                "review it manually (it may be rendered client-side)"
+            )
+        return (
+            f"anchor #{fragment} could not be confirmed in the first "
+            f"{_MAX_HTML_BYTES} bytes of the destination; review it manually"
+        )
+
+    # Fragments into PDFs and other non-HTML files are often page or
+    # application parameters rather than headings. Only a permanent move
+    # makes their survival worth a manual-review warning.
+    if lookup.not_html and not permanent_redirect:
+        return None
+    return f"anchor #{fragment} could not be confirmed ({lookup.reason}); review it manually"
+
+
+def _with_original_fragment(url: str, final_url: str) -> str:
+    """Preserve the written fragment when a redirect target omits one."""
+    original_fragment = urlsplit(url).fragment
+    final_parts = urlsplit(final_url)
+    if not original_fragment or final_parts.fragment:
+        return final_url
+    return urlunsplit(final_parts._replace(fragment=original_fragment))
+
+
 def check_external_link(link: LinkRef, timeout: float = 10.0) -> CheckResult:
     """Check an HTTP/HTTPS URL and flag broken links or permanent redirects."""
     url = link.target
@@ -142,13 +284,36 @@ def check_external_link(link: LinkRef, timeout: float = 10.0) -> CheckResult:
             message=f"Request failed: {exc}",
         )
 
-    if perm_code is not None and final_url.rstrip("/") != url.rstrip("/"):
+    final_url = _with_original_fragment(url, final_url)
+    permanent_redirect = perm_code is not None and final_url.rstrip("/") != url.rstrip("/")
+    anchor_issue = _external_anchor_issue(
+        url,
+        final_url,
+        timeout,
+        permanent_redirect=permanent_redirect,
+    )
+
+    if anchor_issue is not None:
+        message = anchor_issue
+        if permanent_redirect:
+            message = f"Permanent redirect ({perm_code}) -> {final_url}; {anchor_issue}"
+        return CheckResult(
+            link=link,
+            status=LinkStatus.REVIEW,
+            status_code=perm_code if permanent_redirect else code,
+            final_url=final_url,
+            message=message,
+            permanent_redirect_code=perm_code if permanent_redirect else None,
+        )
+
+    if permanent_redirect:
         return CheckResult(
             link=link,
             status=LinkStatus.REDIRECT,
             status_code=perm_code,
             final_url=final_url,
             message=f"Permanent redirect ({perm_code}) -> {final_url}",
+            permanent_redirect_code=perm_code,
         )
 
     return CheckResult(link=link, status=LinkStatus.OK, status_code=code, final_url=final_url)
@@ -225,6 +390,7 @@ def run_checks(
                 status_code=base.status_code,
                 final_url=base.final_url,
                 message=base.message,
+                permanent_redirect_code=base.permanent_redirect_code,
             )
         )
 

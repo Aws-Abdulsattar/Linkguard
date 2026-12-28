@@ -10,6 +10,7 @@ class LinkStatus(StrEnum):
 
     OK = "ok"
     REDIRECT = "redirect"
+    REVIEW = "review"
     BROKEN = "broken"
     SKIPPED = "skipped"
 
@@ -35,3 +36,4 @@ class CheckResult:
     status_code: int | None = None
     final_url: str | None = None
     message: str = ""
+    permanent_redirect_code: int | None = None
