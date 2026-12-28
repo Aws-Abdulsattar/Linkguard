@@ -32,6 +32,8 @@ _HTML_IMAGE_RE = re.compile(
     r"""<img(?=\s)(?:[^<>"']|"[^"]*"|'[^']*')*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')""",
     re.IGNORECASE,
 )
+_QUOTE_MARKER_RE = re.compile(r" {0,3}> ?")
+_QUOTE_INDENT_RE = re.compile(r"^[ >\t]+")
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _SETEXT_RE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 # The info string after a backtick fence cannot hold a backtick: "```code```" is inline code.
@@ -147,31 +149,56 @@ class _AnchorParser(HTMLParser):
                 self.anchors.add(value.lower())
 
 
+def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
+    """Yield raw lines and their blockquote content; blank fenced lines separate headings."""
+    fence = _FenceTracker()
+    fence_depth = 0
+    for line in lines:
+        # Keep each prefix boundary: '>' inside an open fence is code, not another quote.
+        # Expand only indentation, not a tab within the heading text itself.
+        quoted = line
+        if "\t" in line and ">" in line:
+            quoted = _QUOTE_INDENT_RE.sub(lambda m: m[0].expandtabs(4), line)
+        offsets = [0]
+        while marker := _QUOTE_MARKER_RE.match(quoted, offsets[-1]):
+            offsets.append(marker.end())
+        depth = len(offsets) - 1
+        if fence.is_open and depth < fence_depth:
+            # Leaving the quote also ends any still-open fence inside it.
+            fence = _FenceTracker()
+        if not fence.is_open:
+            fence_depth = depth
+        candidate = quoted[offsets[fence_depth] :]
+        if fence_depth and candidate.startswith("    "):
+            covered = fence.is_open
+        else:
+            covered = fence.covers(candidate)
+        if covered:
+            yield "", ""
+            continue
+        yield line, quoted[offsets[-1] :] if depth else line
+
+
 def extract_anchors(markdown_text: str) -> set[str]:
     """Return heading slugs and explicit anchors in a Markdown document."""
     markdown_text = _blank_frontmatter(markdown_text)
     anchors: set[str] = set()
     html_lines: list[str] = []
     counts: dict[str, int] = {}
-    fence = _FenceTracker()
     definitions = {}
     if "]:" in markdown_text:
         lines = _strip_html_comments(markdown_text).splitlines()
         definitions = _reference_definitions(_link_content_lines(lines))
 
     previous = ""
-    for line in markdown_text.splitlines():
-        if fence.covers(line):
-            previous = ""
-            continue
-
+    for line, content in _anchor_lines(markdown_text.splitlines()):
         anchors.update(match.group(1).lower() for match in _ATTR_ID_RE.finditer(line))
         html_lines.append(_INLINE_CODE_RE.sub("", line))
         footnote = _FOOTNOTE_DEF_RE.match(line)
         if footnote:
             anchors.add(f"fn:{footnote.group(1).lower()}")
 
-        match = _HEADING_RE.match(line)
+        match = _HEADING_RE.match(content)
         if match:
             heading_text = match.group(1)
         elif _SETEXT_RE.match(line) and previous.strip() and not _HEADING_RE.match(previous):

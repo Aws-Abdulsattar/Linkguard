@@ -10,7 +10,7 @@ from pathlib import Path
 from linkguard import __version__
 from linkguard.checker import find_markdown_files, run_checks
 from linkguard.config import load_config
-from linkguard.fixer import apply_redirect_fixes
+from linkguard.fixer import apply_redirect_fixes_with_results
 from linkguard.models import CheckResult, LinkStatus
 
 
@@ -118,13 +118,22 @@ def _escape_annotation(value: object, *, property_value: bool = False) -> str:
     return text
 
 
+def _safe_plain(value: object) -> str:
+    """Keep document-controlled diagnostics on one output line.
+
+    In GitHub Actions a newline followed by ``::`` can forge a workflow
+    command in ordinary stdout, so plain result lines escape CR/LF too.
+    """
+    return str(value).replace("\r", "\\r").replace("\n", "\\n")
+
+
 def _emit_github_annotations(
     broken: list[CheckResult],
     redirects: list[CheckResult],
     reviews: list[CheckResult],
     *,
     strict_redirects: bool,
-    fix_redirects: bool,
+    rewritten_ids: set[int],
 ) -> None:
     for r in broken:
         msg = r.message or "Broken link"
@@ -147,7 +156,9 @@ def _emit_github_annotations(
     for r in reviews:
         review_level = (
             "error"
-            if strict_redirects and r.permanent_redirect_code is not None and not fix_redirects
+            if strict_redirects
+            and r.permanent_redirect_code is not None
+            and id(r) not in rewritten_ids
             else "warning"
         )
         msg = r.message or "Review this link manually"
@@ -218,7 +229,9 @@ def main(argv: list[str] | None = None) -> int:
     if not markdown_files:
         warning = f"No Markdown files found under {target_path}; nothing was checked."
 
-    fixed_count = apply_redirect_fixes(results) if args.fix_redirects else 0
+    rewritten = apply_redirect_fixes_with_results(results) if args.fix_redirects else []
+    rewritten_ids = {id(r) for r in rewritten}
+    fixed_count = len(rewritten)
 
     broken = [r for r in results if r.status == LinkStatus.BROKEN]
     redirects = [r for r in results if r.status == LinkStatus.REDIRECT]
@@ -241,27 +254,36 @@ def main(argv: list[str] | None = None) -> int:
             if github_annotations:
                 print(f"::{'error' if fail_on_empty else 'warning'}::{_escape_annotation(warning)}")
         for r in broken:
-            print(f"[BROKEN]   {r.link.source_file}:{r.link.line_number} -> {r.link.target}")
+            print(
+                f"[BROKEN]   {_safe_plain(r.link.source_file)}:{r.link.line_number} "
+                f"-> {_safe_plain(r.link.target)}"
+            )
             if r.message:
-                print(f"           {r.message}")
+                print(f"           {_safe_plain(r.message)}")
         for r in redirects:
-            tag = "[FIXED]   " if args.fix_redirects and r.final_url else "[REDIRECT]"
-            print(f"{tag} {r.link.source_file}:{r.link.line_number} -> {r.link.target}")
+            tag = "[FIXED]   " if id(r) in rewritten_ids else "[REDIRECT]"
+            print(
+                f"{tag} {_safe_plain(r.link.source_file)}:{r.link.line_number} "
+                f"-> {_safe_plain(r.link.target)}"
+            )
             if r.message:
-                print(f"           {r.message}")
+                print(f"           {_safe_plain(r.message)}")
         for r in reviews:
-            print(f"[REVIEW]   {r.link.source_file}:{r.link.line_number} -> {r.link.target}")
+            print(
+                f"[REVIEW]   {_safe_plain(r.link.source_file)}:{r.link.line_number} "
+                f"-> {_safe_plain(r.link.target)}"
+            )
             if r.message:
-                print(f"           {r.message}")
+                print(f"           {_safe_plain(r.message)}")
 
         if github_annotations:
-            remaining_redirects = [] if args.fix_redirects else redirects
+            remaining_redirects = [r for r in redirects if id(r) not in rewritten_ids]
             _emit_github_annotations(
                 broken,
                 remaining_redirects,
                 reviews,
                 strict_redirects=strict_redirects,
-                fix_redirects=args.fix_redirects,
+                rewritten_ids=rewritten_ids,
             )
 
         if fixed_count:
@@ -278,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
         if r.status == LinkStatus.REDIRECT
         or (r.status == LinkStatus.REVIEW and r.permanent_redirect_code is not None)
     ]
-    unfixed_redirects = [r for r in permanent_redirects if not (args.fix_redirects and r.final_url)]
+    unfixed_redirects = [r for r in permanent_redirects if id(r) not in rewritten_ids]
     if broken or (strict_redirects and unfixed_redirects) or (fail_on_empty and warning):
         return 1
     return 0

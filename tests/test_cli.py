@@ -173,3 +173,53 @@ def test_cli_fail_on_empty_passes_when_files_found(tmp_path: Path, capsys) -> No
     captured = capsys.readouterr()
     assert exit_code == 0
     assert "No Markdown files found" not in captured.out
+
+
+def test_cli_strict_fix_still_fails_when_redirect_was_not_rewritten(tmp_path: Path, capsys) -> None:
+    readme = tmp_path / "README.md"
+    readme.write_text(
+        "[Setup][setup]\n\n[setup]: https://example.com/old#setup\n",
+        encoding="utf-8",
+    )
+
+    def fake_external(link, timeout=10.0):
+        return CheckResult(
+            link=link,
+            status=LinkStatus.REVIEW,
+            status_code=301,
+            final_url="https://example.com/new#setup",
+            message="Permanent redirect (301) -> https://example.com/new#setup",
+            permanent_redirect_code=301,
+        )
+
+    with patch("linkguard.checker.check_external_link", side_effect=fake_external):
+        exit_code = main(
+            [str(tmp_path), "--strict-redirects", "--fix-redirects", "--github-annotations"]
+        )
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "Fixed 0 redirected link(s)." not in captured.out
+    assert "::error file=" in captured.out
+    assert "https://example.com/old#setup" in readme.read_text(encoding="utf-8")
+
+
+def test_cli_plain_diagnostics_cannot_forge_github_commands(tmp_path: Path, capsys) -> None:
+    readme = tmp_path / "README.md"
+    readme.write_text(
+        "[Setup](https://example.com/docs#setup%0A::error::forged)\n", encoding="utf-8"
+    )
+
+    def fake_external(link, timeout=10.0):
+        return CheckResult(
+            link=link,
+            status=LinkStatus.REVIEW,
+            message="anchor #setup\n::error::forged was not found",
+        )
+
+    with patch("linkguard.checker.check_external_link", side_effect=fake_external):
+        assert main([str(tmp_path), "--github-annotations"]) == 0
+
+    out = capsys.readouterr().out
+    assert "\n::error::forged" not in out
+    assert "\\n::error::forged" in out

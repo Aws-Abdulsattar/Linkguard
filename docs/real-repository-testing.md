@@ -42,7 +42,8 @@ fixes this run motivated.
   HTML `id=`/`name=` attributes, and footnote definitions (`#fn:1`).
 - Percent-encoded internal paths (`my%20guide.md`) resolve correctly.
 - Underscores in headings keep their GitHub anchor form
-  (`setup_steps` → `#setup_steps`).
+  (`setup_steps` → `#setup_steps`). Quoted ATX headings follow the same
+  rule: `> #### custom_dir` can be linked as `#custom_dir`.
 
 ## Reference-style links
 

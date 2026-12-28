@@ -12,6 +12,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Recognize ATX headings inside blockquotes, including nested quotes and duplicate heading suffixes (#58).
 - Check inline links with nested brackets, multiline labels and single-quoted or parenthesized titles. Redirect fixes use the destination line even when the label starts earlier (#66).
 - Close a fenced code block only at a fence of the same character that is at least as long and has no info string, so documentation that shows Markdown inside Markdown is no longer scanned out of step (#63).
 - Build heading anchors from visible text, ignoring HTML tags, emphasis marks and reference targets while preserving identifiers and code (#64).

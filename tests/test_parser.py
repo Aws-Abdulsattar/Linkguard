@@ -101,6 +101,57 @@ def test_extract_anchors_handles_duplicates_and_fences() -> None:
     assert anchors == {"overview", "usage", "usage-1"}
 
 
+def test_blockquote_atx_headings_share_document_slug_counts() -> None:
+    md = """## Usage
+> #### custom_dir
+   > # [Usage](guide.md)
+ > >### Usage
+# Usage
+>     ## Indented code
+>\t  ## Also indented code
+>\t# After a tab
+    > # Not a blockquote
+\\> ## Escaped marker
+"""
+    assert extract_anchors(md) == {
+        "custom_dir",
+        "after-a-tab",
+        "usage",
+        "usage-1",
+        "usage-2",
+        "usage-3",
+    }
+
+
+def test_quoted_fences_do_not_hide_real_headings_or_emit_sample_anchors() -> None:
+    md = """```md
+> # Top-level fence sample
+> ```
+> # Still in a top-level fence
+```
+> > ~~~md
+> > # Nested fence sample
+> > > ~~~
+> > # Still in the nested fence
+> ## Shallower heading
+> ```md
+> # Quoted fence sample
+> ```
+> # Quoted heading
+>     ~~~
+> # After an indented code sample
+> ~~~
+> # Unclosed quote fence sample
+# Outside
+"""
+    assert extract_anchors(md) == {
+        "shallower-heading",
+        "quoted-heading",
+        "after-an-indented-code-sample",
+        "outside",
+    }
+
+
 def test_extract_links_skips_code_blocks_and_mailto() -> None:
     md = """See [Docs](./docs/guide.md) and [Home](https://example.com).
 Ignore `inline [fake](https://bad.invalid)` and [email](mailto:test@example.com).
