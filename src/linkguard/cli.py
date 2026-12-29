@@ -307,4 +307,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        sys.stdout = open(os.devnull, "w")
+        sys.exit(0)
