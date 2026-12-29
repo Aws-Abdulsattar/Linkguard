@@ -95,7 +95,10 @@ def find_markdown_files(root: Path) -> list[Path]:
 def _get_anchors(file_path: Path, cache: dict[Path, set[str]]) -> set[str]:
     resolved = file_path.resolve()
     if resolved not in cache:
-        text = resolved.read_text(encoding="utf-8", errors="replace")
+        try:
+            text = resolved.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
         cache[resolved] = extract_anchors(text)
     return cache[resolved]
 
@@ -426,7 +429,17 @@ def run_checks(
     external_links: list[LinkRef] = []
 
     for md_file in md_files:
-        text = md_file.read_text(encoding="utf-8", errors="replace")
+        try:
+            text = md_file.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            results.append(
+                CheckResult(
+                    link=LinkRef(source_file=md_file, line_number=0, target="", is_external=False),
+                    status=LinkStatus.BROKEN,
+                    message=f"cannot read {md_file.name}: {exc.strerror or exc}",
+                )
+            )
+            continue
         anchor_cache[md_file.resolve()] = extract_anchors(text)
 
         for link in extract_links(md_file, text):
