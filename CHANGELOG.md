@@ -9,6 +9,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Report external `#fragment` links as `[REVIEW]` when the anchor is missing from, or cannot be confirmed in, the destination HTML, instead of calling them broken. Permanent redirects keep their fragment when rewritten with `--fix-redirects`, while the review warning remains visible (#52).
+- Resolve links to rendered pages, such as `./routing` or `ch03.html` in VitePress and mdBook projects, to their Markdown source before reporting them broken, and check their anchors there (#68).
 
 ### Fixed
 

@@ -34,6 +34,42 @@ def test_internal_links_and_anchors(tmp_path: Path) -> None:
     assert statuses["./nope.md"] == LinkStatus.BROKEN
 
 
+def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    (docs / "api").mkdir(parents=True)
+    (docs / "routing.md").write_text("# Dynamic Routes\n", encoding="utf-8")
+    (docs / "v1.2.md").write_text("# Notes\n", encoding="utf-8")
+    (docs / "api" / "index.md").write_text("# API\n", encoding="utf-8")
+    (docs / "drafts.md").mkdir()
+    ok = [
+        "./routing",
+        "./routing#dynamic-routes",
+        "routing.html",
+        "routing.html?plain=1#dynamic-routes",
+        "/docs/routing",
+        "v1.2",
+        "v1.2.html#notes",
+        "api",
+        "api/",
+        "api/index.html#api",
+    ]
+    broken = {
+        "./routing#missing": "Missing heading anchor #missing in routing.md",
+        "routing.html#missing": "Missing heading anchor #missing in routing.md",
+        "./nope": f"Target does not exist: {docs / 'nope'}",
+        "nope.html": f"Target does not exist: {docs / 'nope.html'}",
+        "routing.htm": f"Target does not exist: {docs / 'routing.htm'}",
+        "drafts": f"Target does not exist: {docs / 'drafts'}",
+    }
+    (docs / "start.md").write_text(
+        "".join(f"[link]({target})\n\n" for target in [*ok, *broken]), encoding="utf-8"
+    )
+
+    results = run_checks(tmp_path, internal_only=True)
+    assert [r.link.target for r in results if r.status == LinkStatus.OK] == ok
+    assert {r.link.target: r.message for r in results if r.status == LinkStatus.BROKEN} == broken
+
+
 def test_top_anchor_is_valid_without_matching_heading(tmp_path: Path) -> None:
     (tmp_path / "guide.md").write_text("# Guide\n", encoding="utf-8")
     (tmp_path / "README.md").write_text(

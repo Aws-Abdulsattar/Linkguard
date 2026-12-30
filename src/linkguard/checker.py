@@ -100,6 +100,12 @@ def _get_anchors(file_path: Path, cache: dict[Path, set[str]]) -> set[str]:
     return cache[resolved]
 
 
+def _markdown_source(route: Path) -> Path | None:
+    """Find the Markdown file behind a rendered route (``guide`` or ``guide.html``)."""
+    source = route.with_suffix(".md") if route.suffix == ".html" else Path(f"{route}.md")
+    return source if source.is_file() else None
+
+
 def check_internal_link(
     link: LinkRef,
     root: Path,
@@ -118,11 +124,14 @@ def check_internal_link(
         target_path = link.source_file.parent / raw_path
 
     if not target_path.exists():
-        return CheckResult(
-            link=link,
-            status=LinkStatus.BROKEN,
-            message=f"Target does not exist: {target_path}",
-        )
+        source = _markdown_source(target_path)
+        if source is None:
+            return CheckResult(
+                link=link,
+                status=LinkStatus.BROKEN,
+                message=f"Target does not exist: {target_path}",
+            )
+        target_path = source
 
     # HTML treats #top (case-insensitive) as a document-top fragment.
     if anchor.lower() == "top":

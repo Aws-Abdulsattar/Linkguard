@@ -53,6 +53,8 @@ Reference-style links are extracted when their labels resolve to a definition. F
 
 - HTTP and HTTPS autolinks in angle brackets are checked, but email
   autolinks are skipped and bare URLs in prose are not extracted.
-- Links to build-generated files are reported broken in a checkout;
+- A link to a rendered page (`guide` or `guide.html`) passes when
+  `guide.md` exists, although GitHub itself does not resolve it. Links
+  to other build-generated files are reported broken in a checkout;
   ignore them explicitly.
 - Site-generator-specific anchor conventions need `--ignore-url`.
