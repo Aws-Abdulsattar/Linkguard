@@ -57,4 +57,9 @@ Reference-style links are extracted when their labels resolve to a definition. F
   `guide.md` exists, although GitHub itself does not resolve it. Links
   to other build-generated files are reported broken in a checkout;
   ignore them explicitly.
+- A link that GitHub turns into a page of the repository, such as
+  `../../releases` in the root README, is skipped, not requested. The
+  repository root is the nearest folder with a `.git`, or else the
+  scanned folder. With a `.git`, any other link that leaves the
+  repository is reported as `[REVIEW]`.
 - Site-generator-specific anchor conventions need `--ignore-url`.

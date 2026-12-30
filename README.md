@@ -141,7 +141,7 @@ repos:
 ## Exit codes
 
 - `0` — clean (redirects only fail with `--strict-redirects`, and
-  `[REVIEW]` anchor warnings do not fail on their own). A scan
+  `[REVIEW]` warnings do not fail on their own). A scan
   that finds no Markdown files also passes by default (use
   `--fail-on-empty` to make it exit `1`), with a `[WARNING]` that
   nothing was checked (JSON output reports `files_scanned` and

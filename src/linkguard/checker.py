@@ -23,6 +23,12 @@ _MAX_HTML_BYTES = 2_000_000
 _MEDIA_TYPES = mimetypes.MimeTypes()
 # A page can be named after "node.js", whose type is an application type before Python 3.12.
 _PAGE_TYPES = ("text/", "application/javascript")
+# What GitHub serves under /owner/repo/ besides files.
+_GITHUB_PAGES = frozenset(
+    "actions archive blob branches commit commits compare contributors discussions graphs issues "
+    "labels milestone milestones network packages projects pull pulls pulse raw releases security "
+    "stargazers tags tree wiki".split()
+)
 
 
 @dataclass(frozen=True)
@@ -134,6 +140,42 @@ def _folder_index(folder: Path) -> Path | None:
     return None if has_readme else index
 
 
+def _repository_root(folder: Path) -> Path | None:
+    """Return the nearest folder with a .git, which is a file in a worktree or a submodule."""
+    return next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None)
+
+
+def _check_outside_repository(link: LinkRef, raw_path: str, root: Path) -> CheckResult | None:
+    """Judge a relative path that leaves the repository, or return None if it stays inside."""
+    source_dir = Path(os.path.abspath(link.source_file.parent))
+    repository = _repository_root(source_dir)
+    top = repository or Path(os.path.abspath(root.parent if root.is_file() else root))
+    # Counted by name: on disk, ".." stops at the top of the file system.
+    parts = list(source_dir.relative_to(top).parts)
+    levels_above = 0
+    for part in raw_path.split("/"):
+        if part == ".." and parts:
+            parts.pop()
+        elif part == "..":
+            levels_above += 1
+        elif part not in {"", "."}:
+            parts.append(part)
+
+    # GitHub shows a file under /owner/repo/blob/<branch>/, so two levels up is /owner/repo/.
+    if levels_above == 2 and (not parts or parts[0] in _GITHUB_PAGES):
+        return CheckResult(
+            link=link, status=LinkStatus.SKIPPED, message="Links to a GitHub page of the repository"
+        )
+    # Without a .git, the scanned folder may be a part of the repository.
+    if levels_above and repository:
+        return CheckResult(
+            link=link,
+            status=LinkStatus.REVIEW,
+            message=f"Target is outside the repository and was not checked: {raw_path}",
+        )
+    return None
+
+
 def check_internal_link(
     link: LinkRef,
     root: Path,
@@ -149,6 +191,10 @@ def check_internal_link(
     elif raw_path.startswith("/"):
         target_path = root / raw_path.lstrip("/")
     else:
+        if ".." in raw_path.split("/"):
+            outside = _check_outside_repository(link, raw_path, root)
+            if outside is not None:
+                return outside
         target_path = link.source_file.parent / raw_path
 
     if not target_path.exists():

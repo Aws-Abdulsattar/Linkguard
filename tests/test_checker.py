@@ -5,6 +5,8 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from linkguard.checker import (
     _AnchorLookup,
     _html_anchors,
@@ -112,6 +114,68 @@ def test_folder_that_cannot_be_listed_leaves_its_anchor_unchecked(tmp_path: Path
     with patch.object(Path, "iterdir", side_effect=PermissionError(13, "Permission denied")):
         results = run_checks(tmp_path, internal_only=True)
     assert [r.status for r in results] == [LinkStatus.OK, LinkStatus.OK]
+
+
+def _statuses(root: Path, scanned: Path | None = None) -> dict[str, LinkStatus]:
+    results = run_checks(scanned or root, internal_only=True)
+    return {f"{r.link.source_file.name}: {r.link.target}": r.status for r in results}
+
+
+@pytest.mark.parametrize("scan", [".", "README.md"])
+def test_links_to_the_repository_pages_of_github_are_skipped(tmp_path: Path, scan: str) -> None:
+    repo = tmp_path / "work" / "repo"
+    (repo / ".git").mkdir(parents=True)
+    # What lies beside the checkout changes nothing.
+    (tmp_path / "issues").mkdir()
+    (tmp_path / "notes.md").write_text("# Notes\n", encoding="utf-8")
+    (repo / "README.md").write_text(
+        "[Home](../..) [Issues](../../issues?q=bug) [PR](../../pull/1#discussion)\n"
+        "[Releases](./docs/../../../releases) [Notes](../../notes.md) [Up](../releases)\n",
+        encoding="utf-8",
+    )
+
+    assert _statuses(repo, repo / scan) == {
+        "README.md: ../..": LinkStatus.SKIPPED,
+        "README.md: ../../issues?q=bug": LinkStatus.SKIPPED,
+        "README.md: ../../pull/1#discussion": LinkStatus.SKIPPED,
+        "README.md: ./docs/../../../releases": LinkStatus.SKIPPED,
+        "README.md: ../../notes.md": LinkStatus.REVIEW,
+        "README.md: ../releases": LinkStatus.REVIEW,
+    }
+
+
+def test_links_out_of_a_folder_are_counted_from_the_repository_root(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    # A worktree or a submodule has a file there.
+    (tmp_path / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("# Project\n", encoding="utf-8")
+    (docs / "guide.md").write_text(
+        "[Releases](../../../releases) [Short](../../releases) [Readme](../README.md#project)\n",
+        encoding="utf-8",
+    )
+
+    expected = {
+        "guide.md: ../../../releases": LinkStatus.SKIPPED,
+        "guide.md: ../../releases": LinkStatus.REVIEW,
+        "guide.md: ../README.md#project": LinkStatus.OK,
+    }
+    assert _statuses(docs) == expected
+
+
+def test_without_a_repository_files_beside_the_scanned_folder_still_count(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (tmp_path / "README.md").write_text("# Project\n", encoding="utf-8")
+    (docs / "guide.md").write_text(
+        "[Readme](../README.md) [Gone](../GONE.md) [Releases](../../releases)\n", encoding="utf-8"
+    )
+
+    assert _statuses(docs) == {
+        "guide.md: ../README.md": LinkStatus.OK,
+        "guide.md: ../GONE.md": LinkStatus.BROKEN,
+        "guide.md: ../../releases": LinkStatus.SKIPPED,
+    }
 
 
 def test_top_anchor_is_valid_without_matching_heading(tmp_path: Path) -> None:
