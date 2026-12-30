@@ -189,6 +189,8 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
     raw_indent = 0
     list_indents: dict[int, list[int]] = {}
     paragraphs: set[int] = set()
+    reference_only: set[int] = set()
+    empty_items: dict[int, int] = {}
     attribute_quote: str | None = None
     attribute_depth = 0
     attribute_indent = 0
@@ -208,6 +210,8 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
             if previous_depth > depth:
                 del list_indents[previous_depth]
                 paragraphs.discard(previous_depth)
+                reference_only.discard(previous_depth)
+                empty_items.pop(previous_depth, None)
         if attribute_quote is not None and depth >= attribute_depth:
             attribute_line = quoted[offsets[attribute_depth] :].expandtabs(4)
             attribute_line_indent = len(attribute_line) - len(attribute_line.lstrip(" "))
@@ -247,21 +251,39 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
         # return early. Lines inside an already-open literal block are not
         # list markers or container transitions.
         exited = False
+        lazy = False
         if not fence.is_open:
             fence_depth = depth
-            if quoted.strip():
-                for level in range(depth + 1):
-                    part = quoted[offsets[level] :].expandtabs(4)
-                    if not part.strip():
-                        continue
-                    part_indent = len(part) - len(part.lstrip(" "))
-                    stack = list_indents.get(level, [])
-                    while stack and part_indent < stack[-1]:
-                        stack.pop()
-                        if level == depth:
-                            exited = True
-                    if level < depth:
-                        paragraphs.discard(level)
+            # Only active state needs inspection. Quote prefixes before the
+            # deepest level are short slices, not the entire remaining line.
+            for level in sorted(list_indents.keys() | paragraphs):
+                if level > depth:
+                    continue
+                part = relative if level == depth else quoted[offsets[level] : offsets[level + 1]]
+                if not part.strip():
+                    if level in empty_items:
+                        stack = list_indents.get(level, [])
+                        if stack and stack[-1] == empty_items[level]:
+                            stack.pop()
+                        del empty_items[level]
+                    continue
+                empty_items.pop(level, None)
+                part_indent = len(part) - len(part.lstrip(" "))
+                stack = list_indents.get(level, [])
+                while stack and part_indent < stack[-1]:
+                    # Unindented paragraph continuation is lazy inside a list.
+                    # A new block, including another list item, ends it.
+                    parent = stack[-2] if len(stack) > 1 else 0
+                    block = part[parent:] if part_indent >= parent else part
+                    if level == depth and level in paragraphs and not _anchor_block_start(block):
+                        lazy = True
+                        break
+                    stack.pop()
+                    if level == depth:
+                        exited = True
+                if level < depth:
+                    paragraphs.discard(level)
+                    reference_only.discard(level)
         candidate = quoted[offsets[fence_depth] :]
         if fence_depth and candidate.startswith("    "):
             covered = fence.is_open
@@ -269,29 +291,37 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
             covered = fence.covers(candidate)
         if covered:
             paragraphs.discard(depth)
+            reference_only.discard(depth)
             yield "", ""
             continue
         indents = list_indents.setdefault(depth, [])
+        if lazy:
+            reference_only.discard(depth)
+            yield line, quoted[offsets[-1] :] if depth else line
+            continue
         if relative.strip():
             container = indents[-1] if indents else 0
             while (
-                (marker := _LIST_MARKER_RE.match(relative[container:]))
+                (marker := _ANCHOR_LIST_MARKER_RE.match(relative[container:]))
                 and len(marker[1]) < 4
                 and not _THEMATIC_BREAK_RE.match(relative[container:])
             ):
                 token = marker[0].strip()
-                # An ordered list starting other than 1 cannot interrupt
-                # paragraph text, but exiting a list item ends that context.
+                empty = not relative[container + marker.end() :].strip()
+                # Empty items and ordered lists starting other than 1 cannot
+                # interrupt a paragraph, unless a list item was just exited.
                 if (
-                    token[0].isdigit()
-                    and int(token[:-1]) != 1
+                    (empty or (token[0].isdigit() and int(token[:-1]) != 1))
                     and depth in paragraphs
                     and not exited
                 ):
                     break
-                container += marker.end()
+                container += len(marker[1]) + len(token) + 1 if empty else marker.end()
                 indents.append(container)
+                if empty:
+                    empty_items[depth] = container
                 paragraphs.discard(depth)
+                reference_only.discard(depth)
         container = indents[-1] if indents else 0
         opening = _RAW_TEXT_OPEN_RE.match(relative, container)
         if opening and not _RAW_TEXT_CLOSE_RE.search(relative, opening.end()):
@@ -304,12 +334,19 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
             or _HTML_TAG_START_RE.match(content)
             or _COMMENT_BLOCK_RE.match(content)
             or _HEADING_RE.match(content)
-            or _SETEXT_RE.match(content)
+            # A reference-only paragraph has no text for a setext underline.
+            or (_SETEXT_RE.match(content) and depth not in reference_only)
             or _THEMATIC_BREAK_RE.match(content)
-            or _REFERENCE_DEF_RE.match(content)
         ):
             paragraphs.discard(depth)
+            reference_only.discard(depth)
         elif indent - container < 4 or depth in paragraphs:
+            if _REFERENCE_DEF_RE.match(content) and (
+                depth not in paragraphs or depth in reference_only
+            ):
+                reference_only.add(depth)
+            else:
+                reference_only.discard(depth)
             paragraphs.add(depth)
         tag = _HTML_TAG_START_RE.match(relative, container)
         if (
@@ -429,8 +466,24 @@ def _strip_html_comments(markdown_text: str) -> str:
     return "\n".join(out_lines)
 
 
-_LIST_MARKER_RE = re.compile(r"^( *)(?:[-+*]|\d{1,9}[.)]) +")
+_LIST_MARKER_RE = re.compile(r"^( *)(?:[-+*]|[0-9]{1,9}[.)]) +")
+_ANCHOR_LIST_MARKER_RE = re.compile(r"^( *)(?:[-+*]|[0-9]{1,9}[.)])(?: +|$)")
 _THEMATIC_BREAK_RE = re.compile(r"^ {0,3}(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})$")
+
+
+def _anchor_block_start(content: str) -> bool:
+    """Whether a dedented line starts a block rather than lazy paragraph text."""
+    return bool(
+        _HEADING_RE.match(content)
+        or _THEMATIC_BREAK_RE.match(content)
+        or _SETEXT_RE.match(content)
+        or _FENCE_RE.match(content)
+        or _QUOTE_MARKER_RE.match(content)
+        or _RAW_TEXT_OPEN_RE.match(content)
+        or _HTML_TAG_START_RE.match(content)
+        or _COMMENT_BLOCK_RE.match(content)
+        or _ANCHOR_LIST_MARKER_RE.match(content)
+    )
 
 
 def _link_content_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
