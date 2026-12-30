@@ -1,6 +1,8 @@
 """Internal and external link verification logic."""
 
 import http.client
+import mimetypes
+import os.path
 import re
 import urllib.error
 import urllib.request
@@ -102,8 +104,12 @@ def _get_anchors(file_path: Path, cache: dict[Path, set[str]]) -> set[str]:
 
 def _markdown_source(route: Path) -> Path | None:
     """Find the Markdown file behind a rendered route (``guide`` or ``guide.html``)."""
+    media_type = mimetypes.guess_type(route.name)[0] or ""
+    if route.suffix.lower() in {".md", ".markdown"} or media_type.startswith("image/"):
+        return None
     source = route.with_suffix(".md") if route.suffix == ".html" else Path(f"{route}.md")
-    return source if source.is_file() else None
+    # Path.is_file() raises before Python 3.14 when ".md" makes the name too long.
+    return source if os.path.isfile(source) else None
 
 
 def check_internal_link(

@@ -41,6 +41,9 @@ def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
     (docs / "v1.2.md").write_text("# Notes\n", encoding="utf-8")
     (docs / "api" / "index.md").write_text("# API\n", encoding="utf-8")
     (docs / "drafts.md").mkdir()
+    (docs / "guide.md.md").write_text("# Guide\n", encoding="utf-8")
+    (docs / "logo.png.md").write_text("# Logo\n", encoding="utf-8")
+    long_name = "n" * 253  # a valid file name that is too long with ".md"
     ok = [
         "./routing",
         "./routing#dynamic-routes",
@@ -60,6 +63,9 @@ def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
         "nope.html": f"Target does not exist: {docs / 'nope.html'}",
         "routing.htm": f"Target does not exist: {docs / 'routing.htm'}",
         "drafts": f"Target does not exist: {docs / 'drafts'}",
+        "guide.md": f"Target does not exist: {docs / 'guide.md'}",
+        "logo.png": f"Target does not exist: {docs / 'logo.png'}",
+        long_name: f"Target does not exist: {docs / long_name}",
     }
     (docs / "start.md").write_text(
         "".join(f"[link]({target})\n\n" for target in [*ok, *broken]), encoding="utf-8"
