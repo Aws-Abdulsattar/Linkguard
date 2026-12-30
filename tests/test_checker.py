@@ -79,6 +79,23 @@ def test_redirect_fix_in_bom_file_rewrites_first_line_and_keeps_bom(
 
     assert apply_redirect_fixes([result]) == 1
     assert readme.read_bytes() == b"\xef\xbb\xbf[Setup](https://example.com/new)\n"
+def test_links_to_headings_with_html_images(tmp_path: Path) -> None:
+    (tmp_path / "guide.md").write_text(
+        '# Title <img src="logo.png">\n'
+        '# <img src="logo.png"> Lead\n'
+        '# Other <picture><img src="logo.png"></picture>\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "README.md").write_text(
+        "[Title](guide.md#title-)\n[Lead](guide.md#-lead)\n"
+        "[Picture](guide.md#other-)\n[Missing](guide.md#title)\n",
+        encoding="utf-8",
+    )
+    results = run_checks(tmp_path, internal_only=True)
+    statuses = {result.link.target: result.status for result in results}
+    for anchor in ("title-", "-lead", "other-"):
+        assert statuses[f"guide.md#{anchor}"] == LinkStatus.OK
+    assert statuses["guide.md#title"] == LinkStatus.BROKEN
 
 
 def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:

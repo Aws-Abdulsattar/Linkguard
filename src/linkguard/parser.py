@@ -419,7 +419,12 @@ def slugify_heading(heading: str, *, definitions: dict[str, str] | None = None) 
     # Leave code spans literal, including any apparent tags, entities and underscores.
     parts = _split_code_spans(text)
     for i in range(0, len(parts), 2):
-        plain = _HEADING_TAG_RE.sub("", parts[i])
+        # As with Markdown images, retain punctuation until strip() has run.
+        # Other tags contain visible text or are ordinary empty elements.
+        plain = _HEADING_TAG_RE.sub(
+            lambda match: "!" if re.match(r"<img(?:\s|/?>)", match[0], re.I) else "",
+            parts[i],
+        )
         parts[i] = html.unescape(_EMPHASIS_RE.sub(r"\2", plain))
     text = "".join(parts).strip().lower()
     # Keep word characters, spaces, hyphens and combining marks, as GitHub does
