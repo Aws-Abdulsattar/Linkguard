@@ -911,3 +911,21 @@ def test_single_hyphen_after_reference_only_paragraph_is_text():
 def test_two_single_hyphens_after_reference_only_paragraph_not_empty_list():
     markdown = "[x]: target\n-\n-\n  <pre>\n# After\n"
     assert "after" not in extract_anchors(markdown)
+
+
+def test_standalone_equals_keeps_paragraph_before_bare_ordered_marker():
+    assert "after" not in extract_anchors("=\n1.\n   <pre>\n# After\n")
+
+
+@pytest.mark.parametrize("lazy", ["===", "--"])
+def test_lazy_setext_like_text_preserves_raw_html_boundary(lazy):
+    assert "after" in extract_anchors(f"- item\n{lazy}\n  <pre>\n# After\n")
+
+
+def test_true_thematic_break_exits_list_before_raw_html():
+    assert "after" not in extract_anchors("- item\n---\n  <pre>\n# After\n")
+
+
+@pytest.mark.parametrize("prefix", ["-", "*", "+", "1.", "9."])
+def test_deep_nested_list_markers_keep_target_heading(prefix):
+    assert "after" in extract_anchors((prefix + " ") * 4096 + "item\n# After\n")

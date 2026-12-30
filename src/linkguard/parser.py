@@ -299,15 +299,20 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
             reference_only.discard(depth)
             yield line, quoted[offsets[-1] :] if depth else line
             continue
-        if relative.strip():
+        text_end = len(relative.rstrip())
+        if text_end:
             container = indents[-1] if indents else 0
+            thematic_range = _thematic_suffix_range(relative)
             while (
-                (marker := _ANCHOR_LIST_MARKER_RE.match(relative[container:]))
+                (marker := _ANCHOR_LIST_MARKER_RE.match(relative, container))
                 and len(marker[1]) < 4
-                and not _THEMATIC_BREAK_RE.match(relative[container:])
+                and (
+                    thematic_range is None
+                    or not thematic_range[0] <= container + len(marker[1]) <= thematic_range[1]
+                )
             ):
                 token = marker[0].strip()
-                empty = not relative[container + marker.end() :].strip()
+                empty = marker.end() >= text_end
                 # Empty items and ordered lists starting other than 1 cannot
                 # interrupt a paragraph, unless a list item was just exited.
                 if (
@@ -316,7 +321,7 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
                     and not exited
                 ):
                     break
-                container += len(marker[1]) + len(token) + 1 if empty else marker.end()
+                container = container + len(marker[1]) + len(token) + 1 if empty else marker.end()
                 indents.append(container)
                 if empty:
                     empty_items[depth] = container
@@ -335,7 +340,7 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
             or _COMMENT_BLOCK_RE.match(content)
             or _HEADING_RE.match(content)
             # A reference-only paragraph has no text for a setext underline.
-            or (_SETEXT_RE.match(content) and depth not in reference_only)
+            or (_SETEXT_RE.match(content) and depth in paragraphs and depth not in reference_only)
             or _THEMATIC_BREAK_RE.match(content)
         ):
             paragraphs.discard(depth)
@@ -467,8 +472,31 @@ def _strip_html_comments(markdown_text: str) -> str:
 
 
 _LIST_MARKER_RE = re.compile(r"^( *)(?:[-+*]|[0-9]{1,9}[.)]) +")
-_ANCHOR_LIST_MARKER_RE = re.compile(r"^( *)(?:[-+*]|[0-9]{1,9}[.)])(?: +|$)")
+_ANCHOR_LIST_MARKER_RE = re.compile(r"( *)(?:[-+*]|[0-9]{1,9}[.)])(?: +|$)")
 _THEMATIC_BREAK_RE = re.compile(r"^ {0,3}(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})$")
+
+
+def _thematic_suffix_range(line: str) -> tuple[int, int] | None:
+    """Return the first and last eligible thematic markers of a line suffix."""
+    end = len(line.rstrip(" "))
+    if not end or line[end - 1] not in "-*_":
+        return None
+    token = line[end - 1]
+    count = 0
+    first = last = None
+    for index in range(end - 1, -1, -1):
+        char = line[index]
+        if char == token:
+            count += 1
+            if count == 3:
+                last = index
+            if count >= 3:
+                first = index
+        elif char != " ":
+            break
+    if first is None or last is None:
+        return None
+    return first, last
 
 
 def _anchor_block_start(content: str) -> bool:
@@ -476,7 +504,6 @@ def _anchor_block_start(content: str) -> bool:
     return bool(
         _HEADING_RE.match(content)
         or _THEMATIC_BREAK_RE.match(content)
-        or _SETEXT_RE.match(content)
         or _FENCE_RE.match(content)
         or _QUOTE_MARKER_RE.match(content)
         or _RAW_TEXT_OPEN_RE.match(content)
