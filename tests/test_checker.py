@@ -42,7 +42,10 @@ def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
     (docs / "api" / "index.md").write_text("# API\n", encoding="utf-8")
     (docs / "drafts.md").mkdir()
     (docs / "guide.md.md").write_text("# Guide\n", encoding="utf-8")
-    (docs / "logo.png.md").write_text("# Logo\n", encoding="utf-8")
+    (docs / "node.js.md").write_text("# Node.js\n", encoding="utf-8")
+    assets = ["logo.png", "manual.pdf", "release.zip", "demo.mp4"]
+    for asset in assets:
+        (docs / f"{asset}.md").write_text("# Asset\n", encoding="utf-8")
     long_name = "n" * 253  # a valid file name that is too long with ".md"
     ok = [
         "./routing",
@@ -52,6 +55,7 @@ def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
         "/docs/routing",
         "v1.2",
         "v1.2.html#notes",
+        "node.js",
         "api",
         "api/",
         "api/index.html#api",
@@ -64,7 +68,7 @@ def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
         "routing.htm": f"Target does not exist: {docs / 'routing.htm'}",
         "drafts": f"Target does not exist: {docs / 'drafts'}",
         "guide.md": f"Target does not exist: {docs / 'guide.md'}",
-        "logo.png": f"Target does not exist: {docs / 'logo.png'}",
+        **{asset: f"Target does not exist: {docs / asset}" for asset in assets},
         long_name: f"Target does not exist: {docs / long_name}",
     }
     (docs / "start.md").write_text(

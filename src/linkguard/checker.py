@@ -19,6 +19,10 @@ from linkguard.parser import extract_anchors, extract_links
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build"}
 _USER_AGENT = f"linkguard-cli/{__version__} (+https://github.com/Aws-Abdulsattar/Linkguard)"
 _MAX_HTML_BYTES = 2_000_000
+# Only the built-in types, so that the result does not depend on the machine's own list.
+_MEDIA_TYPES = mimetypes.MimeTypes()
+# A page can be named after "node.js", whose type is an application type before Python 3.12.
+_PAGE_TYPES = ("text/", "application/javascript")
 
 
 @dataclass(frozen=True)
@@ -104,8 +108,9 @@ def _get_anchors(file_path: Path, cache: dict[Path, set[str]]) -> set[str]:
 
 def _markdown_source(route: Path) -> Path | None:
     """Find the Markdown file behind a rendered route (``guide`` or ``guide.html``)."""
-    media_type = mimetypes.guess_type(route.name)[0] or ""
-    if route.suffix.lower() in {".md", ".markdown"} or media_type.startswith("image/"):
+    media_type = _MEDIA_TYPES.guess_type(route.name)[0]
+    is_asset = media_type is not None and not media_type.startswith(_PAGE_TYPES)
+    if is_asset or route.suffix.lower() in {".md", ".markdown"}:
         return None
     source = route.with_suffix(".md") if route.suffix == ".html" else Path(f"{route}.md")
     # Path.is_file() raises before Python 3.14 when ".md" makes the name too long.
