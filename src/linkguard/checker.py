@@ -189,7 +189,9 @@ def check_internal_link(
     if not raw_path:
         target_path = link.source_file
     elif raw_path.startswith("/"):
-        target_path = root / raw_path.lstrip("/")
+        repository = _repository_root(Path(os.path.abspath(link.source_file.parent)))
+        directory = repository or (root.parent if root.is_file() else root)
+        target_path = directory / raw_path.lstrip("/")
     else:
         if ".." in raw_path.split("/"):
             outside = _check_outside_repository(link, raw_path, root)
