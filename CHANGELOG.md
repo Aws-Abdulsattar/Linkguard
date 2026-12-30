@@ -12,6 +12,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Check unquoted HTML links and image sources and tags split across lines in a paragraph (#102).
 - Avoid false missing-anchor reports when a heading and a generated duplicate suffix share an ID (#98).
 - Recognize ATX headings inside blockquotes, including nested quotes and duplicate heading suffixes (#58).
 - Check inline links with nested brackets, multiline labels and single-quoted or parenthesized titles. Redirect fixes use the destination line even when the label starts earlier (#66).

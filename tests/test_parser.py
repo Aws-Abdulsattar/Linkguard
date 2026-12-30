@@ -306,6 +306,43 @@ def test_extract_html_images_in_source_order() -> None:
     ]
 
 
+def test_html_targets_across_lines_and_without_quotes() -> None:
+    md = """[first](a.md) <a href=guide.md>guide</a> <img src=local.png>
+<a
+  title="not href='skip.md'"
+  HREF="other.md">more</a> [last](b.md)
+<IMG
+  src=https://example.org/a.png?x=1&amp;y=2
+  alt="a > b">
+"""
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.line_number, link.target_line) for link in links] == [
+        ("a.md", 1, None),
+        ("guide.md", 1, None),
+        ("local.png", 1, None),
+        ("other.md", 2, 4),
+        ("b.md", 4, None),
+        ("https://example.org/a.png?x=1&y=2", 5, 6),
+    ]
+
+
+def test_html_attributes_stay_in_their_tag_and_paragraph() -> None:
+    md = """<a data-href=ignored.md title="fake href='skip.md'">text</a>
+<img data-src=lazy.png alt="fake src=skip.png">
+`<img
+  src=inline.png>`
+<a
+
+href=separate.md>
+<img
+~~~
+sample
+~~~
+src=outside.png>
+"""
+    assert extract_links(Path("README.md"), md) == []
+
+
 def test_extract_html_anchor_links() -> None:
     md = """See <a href="https://example.com/docs">docs</a>.
 And <A class="btn" HREF='./guide.md'>guide</A>.
