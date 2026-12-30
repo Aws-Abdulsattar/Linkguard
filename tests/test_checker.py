@@ -40,6 +40,12 @@ def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
     (docs / "routing.md").write_text("# Dynamic Routes\n", encoding="utf-8")
     (docs / "v1.2.md").write_text("# Notes\n", encoding="utf-8")
     (docs / "api" / "index.md").write_text("# API\n", encoding="utf-8")
+    for folder in ("with-readme", "with-page", "no-index"):
+        (docs / folder).mkdir()
+    for index in ("with-readme/index.md", "with-page/index.md"):
+        (docs / index).write_text("# Index\n", encoding="utf-8")
+    for page in ("with-readme/Readme.md", "with-page.md"):
+        (docs / page).write_text("# Setup\n", encoding="utf-8")
     (docs / "drafts.md").mkdir()
     (docs / "guide.md.md").write_text("# Guide\n", encoding="utf-8")
     (docs / "node.js.md").write_text("# Node.js\n", encoding="utf-8")
@@ -52,6 +58,7 @@ def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
         "./routing#dynamic-routes",
         "routing.html",
         "routing.html?plain=1#dynamic-routes",
+        "routing.HTML#dynamic-routes",
         "/docs/routing",
         "v1.2",
         "v1.2.html#notes",
@@ -59,10 +66,20 @@ def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
         "api",
         "api/",
         "api/index.html#api",
+        "api#api",
+        "api/#api",
+        "/docs/api/#api",
+        # Another page can stand for these folders, so their anchors are not checked.
+        "with-readme#setup",
+        "with-page#setup",
+        "no-index#setup",
     ]
     broken = {
         "./routing#missing": "Missing heading anchor #missing in routing.md",
         "routing.html#missing": "Missing heading anchor #missing in routing.md",
+        "routing.HTML#missing": "Missing heading anchor #missing in routing.md",
+        "api#missing": "Missing heading anchor #missing in index.md",
+        "api/#missing": "Missing heading anchor #missing in index.md",
         "./nope": f"Target does not exist: {docs / 'nope'}",
         "nope.html": f"Target does not exist: {docs / 'nope.html'}",
         "routing.htm": f"Target does not exist: {docs / 'routing.htm'}",

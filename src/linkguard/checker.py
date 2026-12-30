@@ -112,9 +112,19 @@ def _markdown_source(route: Path) -> Path | None:
     is_asset = media_type is not None and not media_type.startswith(_PAGE_TYPES)
     if is_asset or route.suffix.lower() in {".md", ".markdown"}:
         return None
-    source = route.with_suffix(".md") if route.suffix == ".html" else Path(f"{route}.md")
+    source = route.with_suffix(".md") if route.suffix.lower() == ".html" else Path(f"{route}.md")
     # Path.is_file() raises before Python 3.14 when ".md" makes the name too long.
     return source if os.path.isfile(source) else None
+
+
+def _folder_index(folder: Path) -> Path | None:
+    """Find the ``index.md`` whose headings an anchor on a link to a folder means."""
+    index = folder / "index.md"
+    if not index.is_file() or Path(f"{folder}.md").is_file():
+        return None
+    # GitHub shows the README for a folder.
+    has_readme = any(entry.name.lower().startswith("readme") for entry in folder.iterdir())
+    return None if has_readme else index
 
 
 def check_internal_link(
@@ -159,6 +169,9 @@ def check_internal_link(
     # they resolve whenever the target file exists.
     if re.fullmatch(r"L\d+(?:-L\d+)?", anchor):
         return CheckResult(link=link, status=LinkStatus.OK)
+
+    if anchor and target_path.is_dir():
+        target_path = _folder_index(target_path) or target_path
 
     if anchor and target_path.is_file() and target_path.suffix.lower() in {".md", ".markdown"}:
         anchors = _get_anchors(target_path, anchor_cache)
