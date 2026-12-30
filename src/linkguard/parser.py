@@ -2,6 +2,7 @@
 
 import html
 import re
+from bisect import bisect_right
 from collections.abc import Iterable, Iterator
 from html.parser import HTMLParser
 from pathlib import Path
@@ -21,17 +22,11 @@ _DESTINATION = (
 _LINK_LABEL = r"(?:\\.|[^\\\]])*"
 _DESTINATION_RE = re.compile(_DESTINATION)
 _INLINE_TOKEN_RE = re.compile(r"\\.|!?\[|\]|<(https?://[^\s<>]+)>", re.IGNORECASE)
-# Matches HTML anchor tags: <a href="..."> or <a href='...'>
-# Requires whitespace before href so attributes like data-href are ignored.
-_HTML_LINK_RE = re.compile(
-    r"""<a\b[^>]*\s+href\s*=\s*(?:"([^"]*)"|'([^']*)')""",
-    re.IGNORECASE,
-)
-_HTML_IMAGE_RE = re.compile(
-    # Skip complete quoted attributes so src-like text inside alt is not a link.
-    r"""<img(?=\s)(?:[^<>"']|"[^"]*"|'[^']*')*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')""",
-    re.IGNORECASE,
-)
+# Skip quoted attributes as a unit so text inside alt or title cannot supply a target.
+_HTML_ATTRIBUTES = r"""(?=\s)(?:[^<>"']|"[^"]*"|'[^']*')*?\s"""
+_HTML_VALUE = r"""\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+))"""
+_HTML_LINK_RE = re.compile(r"<a" + _HTML_ATTRIBUTES + "href" + _HTML_VALUE, re.IGNORECASE)
+_HTML_IMAGE_RE = re.compile(r"<img" + _HTML_ATTRIBUTES + "src" + _HTML_VALUE, re.IGNORECASE)
 _QUOTE_MARKER_RE = re.compile(r" {0,3}> ?")
 _QUOTE_INDENT_RE = re.compile(r"^[ >\t]+")
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
@@ -345,16 +340,15 @@ def _reference_definitions(lines: Iterable[tuple[int, str]]) -> dict[str, str]:
     return definitions
 
 
-def _inline_lines(lines: list[tuple[int, str]]) -> Iterator[tuple[int, str, bool]]:
+def _inline_paragraphs(lines: list[tuple[int, str]]) -> Iterator[tuple[int, list[str]]]:
     """Strip code spans within each paragraph, preserving the original line numbers."""
     paragraph: list[str] = []
     first = 0
 
-    def flush() -> Iterator[tuple[int, str, bool]]:
+    def flush() -> tuple[int, list[str]]:
         text = _INLINE_CODE_RE.sub(lambda m: "\n" * m[0].count("\n"), "\n".join(paragraph))
-        for offset, cleaned in enumerate(text.split("\n")):
-            yield first + offset, cleaned, offset == 0
         paragraph.clear()
+        return first, text.split("\n")
 
     for number, line in lines:
         separate = (
@@ -369,14 +363,14 @@ def _inline_lines(lines: list[tuple[int, str]]) -> Iterator[tuple[int, str, bool
             or _LIST_MARKER_RE.match(line)
             or line.lstrip().startswith(">") != paragraph[-1].lstrip().startswith(">")
         ):
-            yield from flush()
+            yield flush()
         if not paragraph:
             first = number
         paragraph.append(line)
         if separate:
-            yield from flush()
+            yield flush()
     if paragraph:
-        yield from flush()
+        yield flush()
 
 
 def _inline_links(
@@ -411,6 +405,34 @@ def _inline_links(
     return matches, "".join(remainder)
 
 
+def _paragraph_matches(
+    lines: list[tuple[int, str]],
+) -> Iterator[tuple[int, list[tuple[int, str, int]], str]]:
+    """Match Markdown per line, then HTML across the remaining paragraph."""
+    for first, paragraph in _inline_paragraphs(lines):
+        openings: list[tuple[int, bool]] = []
+        starts = []
+        offset = 0
+        rows = []
+        for number, line in enumerate(paragraph, first):
+            matches, cleaned = _inline_links(line, number, openings)
+            rows.append((number, matches, cleaned))
+            starts.append(offset)
+            offset += len(cleaned) + 1
+
+        text = "\n".join(cleaned for _, _, cleaned in rows)
+        for pattern in (_HTML_LINK_RE, _HTML_IMAGE_RE):
+            for match in pattern.finditer(text):
+                # Report the opening tag, but apply redirect fixes on the URL's line.
+                start = bisect_right(starts, match.start()) - 1
+                group = match.lastindex
+                assert group is not None
+                pos = match.start(group)
+                row = bisect_right(starts, pos) - 1
+                rows[row][1].append((pos - starts[row], match[group].strip(), first + start))
+        yield from rows
+
+
 def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
     """Extract links from Markdown text, skipping code blocks and HTML comments."""
     links: list[LinkRef] = []
@@ -418,18 +440,9 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
     lines = list(_link_content_lines(text.splitlines()))
     definitions = _reference_definitions(lines)
 
-    openings: list[tuple[int, bool]] = []
-    for line_number, cleaned, new_paragraph in _inline_lines(lines):
-        if new_paragraph:
-            openings.clear()
+    for line_number, raw_matches, cleaned in _paragraph_matches(lines):
         if _REFERENCE_DEF_RE.match(cleaned):
             continue  # definitions are metadata, not usages
-        raw_matches, cleaned = _inline_links(cleaned, line_number, openings)
-        for pattern in (_HTML_LINK_RE, _HTML_IMAGE_RE):
-            for match in pattern.finditer(cleaned):
-                target = match.group(1) if match.group(1) is not None else match.group(2)
-                raw_matches.append((match.start(), target.strip(), line_number))
-
         for reference in _REFERENCE_USE_RE.finditer(cleaned):
             if _escaped_opening_bracket(cleaned, reference.start()):
                 continue
