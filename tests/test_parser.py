@@ -1,5 +1,6 @@
 """Tests for Markdown link and anchor parsing."""
 
+import time
 from pathlib import Path
 
 import pytest
@@ -342,6 +343,29 @@ def test_links_between_backticks_are_checked(markdown: str) -> None:
 )
 def test_links_inside_code_spans_are_skipped(markdown: str) -> None:
     assert extract_links(Path("doc.md"), markdown) == []
+
+
+@pytest.mark.parametrize(
+    ("markdown", "targets"),
+    [
+        ("\\` <!-- [g](a.md) --> \\`", []),
+        ("``x` <!-- [g](a.md) --> `y``", []),
+        ("``x` <!-- [g](a.md) --> `", []),
+        ("`<!--` [g](a.md) `-->`", ["a.md"]),
+        ("`` ` <!-- `` [g](a.md)", ["a.md"]),
+    ],
+)
+def test_comments_and_code_spans_follow_the_same_backticks(
+    markdown: str, targets: list[str]
+) -> None:
+    assert [link.target for link in extract_links(Path("doc.md"), markdown)] == targets
+
+
+def test_unmatched_backtick_runs_are_read_quickly() -> None:
+    md = " ".join("`" * length for length in range(1, 801)) + " [g](a.md)"
+    start = time.perf_counter()
+    assert [link.target for link in extract_links(Path("doc.md"), md)] == ["a.md"]
+    assert time.perf_counter() - start < 2
 
 
 @pytest.mark.parametrize(

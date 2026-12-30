@@ -45,8 +45,10 @@ _SETEXT_RE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 _FENCE_RE = re.compile(r"^\s*(?P<marker>`{3,}(?!.*`)|~{3,})(?P<info>.*)$")
 # A code span ends at the next run of as many backticks as it started with. Escapes and runs that
 # open no span match too, without "span", so that a search never starts in the middle of one.
+# Possessive, so a run without a partner is passed over once instead of once per character.
 _INLINE_CODE_RE = re.compile(
-    r"\\[\\`]|(?P<ticks>`+)(?P<span>(?s:.+?)(?<!`)(?P=ticks)(?!`))?",
+    r"\\[\\`]|(?P<ticks>`++)"
+    r"(?P<span>[^`]++(?:(?!(?P=ticks)(?!`))`++[^`]++)*+(?P=ticks)(?!`))?"
 )
 # Resolve images before links so a badge can mix inline and reference targets.
 _HEADING_TARGET = rf"(?:(?P<inline>{_DESTINATION})|\[(?P<ref>{_LINK_LABEL})\])"
@@ -312,16 +314,11 @@ def _strip_html_comments(markdown_text: str) -> str:
                 in_comment = False
                 i = end + 3
             else:
-                if line[i] == "`":
-                    tick_end = i
-                    while tick_end < n and line[tick_end] == "`":
-                        tick_end += 1
-                    ticks = line[i:tick_end]
-                    close = line.find(ticks, tick_end)
-                    if close != -1:
-                        result.append(line[i : close + len(ticks)])
-                        i = close + len(ticks)
-                        continue
+                code = _INLINE_CODE_RE.match(line, i)
+                if code:
+                    result.append(code[0])
+                    i = code.end()
+                    continue
                 if line.startswith("<!--", i):
                     in_comment = True
                     i += 4
