@@ -15,6 +15,43 @@ def test_slugify_heading() -> None:
     assert slugify_heading("Version Control & Tools") == "version-control--tools"
 
 
+# GitHub removes emoji but keeps adjacent spaces as hyphens, e.g.
+# https://github.com/ElYusubov/AWESOME-Azure-Bicep#awesome-azure-bicep-
+@pytest.mark.parametrize(
+    ("heading", "expected"),
+    [
+        ("Awesome Azure Bicep 🚀", "awesome-azure-bicep-"),
+        ("🚀 Getting Started", "-getting-started"),
+        ("🚀 Both 🚀", "-both-"),
+        ("🚀Title🚀", "title"),
+        ("Title   ", "title"),
+        ("Getting Started!  ", "getting-started"),
+        ("Title !", "title-"),
+        ("-Hyphen-", "-hyphen-"),
+        ("Version Control & Tools", "version-control--tools"),
+    ],
+)
+def test_heading_slugs_keep_hyphens_from_edge_emoji(heading: str, expected: str) -> None:
+    assert slugify_heading(heading) == expected
+    assert extract_anchors(f"## {heading}") == {expected}
+
+
+def test_duplicate_emoji_headings_keep_edge_hyphens() -> None:
+    md = """## Awesome Azure Bicep 🚀 ##
+## 🚀 Getting Started
+## Awesome Azure Bicep 🚀
+
+🚀 Getting Started
+------------------
+"""
+    assert extract_anchors(md) == {
+        "awesome-azure-bicep-",
+        "awesome-azure-bicep--1",
+        "-getting-started",
+        "-getting-started-1",
+    }
+
+
 def test_heading_links_use_their_visible_text() -> None:
     assert slugify_heading("[Linked Heading](https://example.com/docs)") == "linked-heading"
     heading = 'Use [**Docs**](guide(v2).md "Read me") and [`setup_steps`](setup.md)'

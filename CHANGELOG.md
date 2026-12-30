@@ -25,6 +25,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Decode backslash escapes in Markdown link destinations (`\(`, `\)`, `\ `, ...), so links such as `file\(1\).md` and `my\ file.md` are checked against `file(1).md` and `my file.md` instead of reported broken (#80).
 - Skip destinations with a URI scheme (`vscode:`, `obsidian://`, `doi:`, ...) or a protocol-relative `//host` target instead of reporting them as broken file paths; relative/absolute paths and http(s) links are unchanged (#54).
 - Skip YAML frontmatter when collecting links and heading anchors, so its last line is no longer read as a heading that can hide a broken link (#67).
+- Add regression tests confirming that leading and trailing emoji in headings keep the hyphens from adjacent spaces, as GitHub does (#53).
 
 ## [0.5.0] - 2026-12-24
 
