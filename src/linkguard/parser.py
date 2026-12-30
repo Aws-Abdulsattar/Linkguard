@@ -34,6 +34,11 @@ _HTML_IMAGE_RE = re.compile(
 )
 _QUOTE_MARKER_RE = re.compile(r" {0,3}> ?")
 _QUOTE_INDENT_RE = re.compile(r"^[ >\t]+")
+# A comment that starts a line is an HTML block. Deeper indentation is code.
+_COMMENT_BLOCK_RE = re.compile(r" {0,3}<!--")
+# Inside these blocks "<!--" is plain text, up to the closing tag.
+_RAW_TEXT_OPEN_RE = re.compile(r" {0,3}<(script|style|pre|textarea)(?=[\s>]|$)", re.IGNORECASE)
+_RAW_TEXT_CLOSE_RE = re.compile(r"</(?:script|style|pre|textarea)>", re.IGNORECASE)
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _SETEXT_RE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 # The info string after a backtick fence cannot hold a backtick: "```code```" is inline code.
@@ -149,10 +154,15 @@ class _AnchorParser(HTMLParser):
                 self.anchors.add(value.lower())
 
 
-def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
-    """Yield raw lines and their blockquote content; blank fenced lines separate headings."""
+def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
+    """Yield raw lines and their blockquote content; blank fenced lines separate headings.
+
+    Content is None for raw HTML, where only HTML anchors count.
+    """
     fence = _FenceTracker()
     fence_depth = 0
+    comment_depth: int | None = None
+    raw_depth: int | None = None
     for line in lines:
         # Keep each prefix boundary: '>' inside an open fence is code, not another quote.
         # Expand only indentation, not a tab within the heading text itself.
@@ -163,6 +173,21 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
         while marker := _QUOTE_MARKER_RE.match(quoted, offsets[-1]):
             offsets.append(marker.end())
         depth = len(offsets) - 1
+        if comment_depth is not None and depth >= comment_depth:
+            # Nothing in a comment block renders, so fences there never open.
+            _, closed, rest = line.partition("-->")
+            if closed:
+                comment_depth = None
+            # HTML after the closing delimiter still renders, but is not Markdown.
+            yield rest, None
+            continue
+        comment_depth = None
+        if raw_depth is not None and depth >= raw_depth:
+            if _RAW_TEXT_CLOSE_RE.search(line):
+                raw_depth = None
+            yield line, None
+            continue
+        raw_depth = None
         if fence.is_open and depth < fence_depth:
             # Leaving the quote also ends any still-open fence inside it.
             fence = _FenceTracker()
@@ -174,6 +199,14 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
         else:
             covered = fence.covers(candidate)
         if covered:
+            yield "", ""
+            continue
+        opening = _RAW_TEXT_OPEN_RE.match(quoted, offsets[-1])
+        if opening and not _RAW_TEXT_CLOSE_RE.search(quoted, opening.end()):
+            raw_depth = depth
+        start = _COMMENT_BLOCK_RE.match(quoted, offsets[-1])
+        if start and "-->" not in quoted[start.end() - 2 :]:
+            comment_depth = depth
             yield "", ""
             continue
         yield line, quoted[offsets[-1] :] if depth else line
@@ -192,6 +225,10 @@ def extract_anchors(markdown_text: str) -> set[str]:
 
     previous = ""
     for line, content in _anchor_lines(markdown_text.splitlines()):
+        if content is None:
+            html_lines.append(line)
+            previous = ""
+            continue
         anchors.update(match.group(1).lower() for match in _ATTR_ID_RE.finditer(line))
         html_lines.append(_INLINE_CODE_RE.sub("", line))
         footnote = _FOOTNOTE_DEF_RE.match(line)
