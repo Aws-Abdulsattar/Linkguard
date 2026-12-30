@@ -14,6 +14,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- End raw HTML anchor-scanning blocks at their enclosing list item, and keep comment markers in multiline quoted attributes literal so later heading anchors remain visible (#115).
+
 - Avoid false missing-anchor reports when a heading and a generated duplicate suffix share an ID (#98).
 - Ignore multi-line HTML comments when collecting heading anchors, so a commented-out code fence no longer hides every later heading (#95).
 - Recognize ATX headings inside blockquotes, including nested quotes and duplicate heading suffixes (#58).

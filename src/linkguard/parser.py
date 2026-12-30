@@ -38,6 +38,16 @@ _QUOTE_INDENT_RE = re.compile(r"^[ >\t]+")
 _COMMENT_BLOCK_RE = re.compile(r" {0,3}<!--")
 # Inside these blocks "<!--" is plain text, up to the closing tag.
 _RAW_TEXT_OPEN_RE = re.compile(r" {0,3}<(script|style|pre|textarea)(?=[\s>]|$)", re.IGNORECASE)
+# CommonMark type-6 block tags may begin on an incomplete start-tag line.
+# Other HTML tags require a complete tag on the first line (type 7).
+_HTML_TAG_START_RE = re.compile(
+    r" {0,3}<(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|"
+    r"colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|"
+    r"frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|"
+    r"nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|"
+    r"th|thead|title|tr|track|ul)(?=[\s>]|/>|$)",
+    re.IGNORECASE,
+)
 _RAW_TEXT_CLOSE_RE = re.compile(r"</(?:script|style|pre|textarea)>", re.IGNORECASE)
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _SETEXT_RE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
@@ -154,6 +164,19 @@ class _AnchorParser(HTMLParser):
                 self.anchors.add(value.lower())
 
 
+def _tag_quote(text: str, quote: str = "") -> str | None:
+    """Track a start tag across lines; None means the unquoted closing > was seen."""
+    for char in text:
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char == ">":
+            return None
+    return quote
+
+
 def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
     """Yield raw lines and their blockquote content; blank fenced lines separate headings.
 
@@ -163,6 +186,11 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
     fence_depth = 0
     comment_depth: int | None = None
     raw_depth: int | None = None
+    raw_indent = 0
+    list_indents: dict[int, list[int]] = {}
+    attribute_quote: str | None = None
+    attribute_depth = 0
+    attribute_indent = 0
     for line in lines:
         # Keep each prefix boundary: '>' inside an open fence is code, not another quote.
         # Expand only indentation, not a tab within the heading text itself.
@@ -173,6 +201,25 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
         while marker := _QUOTE_MARKER_RE.match(quoted, offsets[-1]):
             offsets.append(marker.end())
         depth = len(offsets) - 1
+        relative = quoted[offsets[-1] :].expandtabs(4)
+        indent = len(relative) - len(relative.lstrip(" "))
+        for previous_depth in list(list_indents):
+            if previous_depth > depth:
+                del list_indents[previous_depth]
+        if attribute_quote is not None and depth >= attribute_depth:
+            attribute_line = quoted[offsets[attribute_depth] :].expandtabs(4)
+            attribute_line_indent = len(attribute_line) - len(attribute_line.lstrip(" "))
+            if (
+                attribute_line.strip()
+                and attribute_line_indent >= attribute_indent
+                and (
+                    attribute_quote or not _COMMENT_BLOCK_RE.match(attribute_line, attribute_indent)
+                )
+            ):
+                attribute_quote = _tag_quote(attribute_line, attribute_quote)
+                yield line, None
+                continue
+        attribute_quote = None
         if comment_depth is not None and depth >= comment_depth:
             # Nothing in a comment block renders, so fences there never open.
             _, closed, rest = line.partition("-->")
@@ -183,10 +230,13 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
             continue
         comment_depth = None
         if raw_depth is not None and depth >= raw_depth:
-            if _RAW_TEXT_CLOSE_RE.search(line):
-                raw_depth = None
-            yield line, None
-            continue
+            raw_line = quoted[offsets[raw_depth] :].expandtabs(4)
+            raw_line_indent = len(raw_line) - len(raw_line.lstrip(" "))
+            if not raw_line.strip() or raw_line_indent >= raw_indent:
+                if _RAW_TEXT_CLOSE_RE.search(line):
+                    raw_depth = None
+                yield line, None
+                continue
         raw_depth = None
         if fence.is_open and depth < fence_depth:
             # Leaving the quote also ends any still-open fence inside it.
@@ -201,9 +251,33 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
         if covered:
             yield "", ""
             continue
-        opening = _RAW_TEXT_OPEN_RE.match(quoted, offsets[-1])
-        if opening and not _RAW_TEXT_CLOSE_RE.search(quoted, opening.end()):
+        indents = list_indents.setdefault(depth, [])
+        if relative.strip():
+            while indents and indent < indents[-1]:
+                indents.pop()
+            container = indents[-1] if indents else 0
+            while (
+                (marker := _LIST_MARKER_RE.match(relative[container:]))
+                and len(marker[1]) < 4
+                and not _THEMATIC_BREAK_RE.match(relative[container:])
+            ):
+                container += marker.end()
+                indents.append(container)
+        container = indents[-1] if indents else 0
+        opening = _RAW_TEXT_OPEN_RE.match(relative, container)
+        if opening and not _RAW_TEXT_CLOSE_RE.search(relative, opening.end()):
             raw_depth = depth
+            raw_indent = container
+        tag = _HTML_TAG_START_RE.match(relative, container)
+        if (
+            raw_depth is None
+            and tag
+            and (attribute_quote := _tag_quote(relative[tag.end() :])) is not None
+        ):
+            attribute_depth = depth
+            attribute_indent = container
+            yield line, None
+            continue
         start = _COMMENT_BLOCK_RE.match(quoted, offsets[-1])
         if start and "-->" not in quoted[start.end() - 2 :]:
             comment_depth = depth

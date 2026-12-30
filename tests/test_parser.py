@@ -717,3 +717,70 @@ def test_raw_text_block_has_no_markdown_headings(body):
 
 def test_html_anchor_inside_pre_block_still_counts():
     assert extract_anchors('<pre>\n<a id="kept"></a>\n</pre>\n') == {"kept"}
+
+
+@pytest.mark.parametrize("tag", ["script", "style", "pre", "textarea"])
+def test_unclosed_raw_text_ends_with_list_item(tag):
+    markdown = f"- item\n  <{tag}>\n  ## Hidden\n\n## After\n"
+    assert extract_anchors(markdown) == {"after"}
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_multiline_quoted_attribute_comment_marker_is_literal(quote):
+    markdown = f"<div title={quote}first\n<!--\nsecond{quote}>\n</div>\n\n## After\n"
+    assert extract_anchors(markdown) == {"after"}
+
+
+def test_blank_line_does_not_end_raw_text_in_same_list_item():
+    markdown = "- item\n  <pre>\n\n  ## Hidden\n  </pre>\n\n## After\n"
+    assert extract_anchors(markdown) == {"after"}
+
+
+def test_comment_after_multiline_attribute_still_hides_heading():
+    markdown = '<div title="first\n<!--\nsecond">\n</div>\n\n<!--\n## Hidden\n-->\n## After\n'
+    assert extract_anchors(markdown) == {"after"}
+
+
+def test_indented_raw_text_outside_list_stays_open():
+    markdown = "  <pre>\n\n## Hidden\n</pre>\n\n## After\n"
+    assert extract_anchors(markdown) == {"after"}
+
+
+@pytest.mark.parametrize("prefix", ["", "> "])
+def test_quote_like_line_inside_list_raw_text_is_not_a_heading(prefix):
+    markdown = "\n".join(
+        prefix + line for line in ["- item", "  <pre>", "  > ## Hidden", "  </pre>"]
+    )
+    assert extract_anchors(markdown + "\n\n## After\n") == {"after"}
+
+
+@pytest.mark.parametrize(
+    "opening", ['<div title="first', '<tag attr="x', '- item\n  <div title="first']
+)
+def test_blank_line_ends_unfinished_html_attribute_block(opening):
+    assert extract_anchors(opening + "\n\n## After\n") == {"after"}
+
+
+def test_list_dedent_ends_unfinished_html_attribute_without_blank():
+    assert extract_anchors('- item\n  <div title="first\n## After\n') == {"after"}
+
+
+@pytest.mark.parametrize("opening", ["<div", '<div title="x"'])
+def test_multiline_attribute_starts_on_later_tag_line(opening):
+    markdown = f'{opening}\n data-info="first\n<!--\nsecond">\n</div>\n\n## After\n'
+    assert extract_anchors(markdown) == {"after"}
+
+
+def test_list_dedent_comment_is_not_part_of_attribute():
+    markdown = '- item\n  <div x="one\n<!--\n  two">\n\n## After\n'
+    assert extract_anchors(markdown) == set()
+
+
+@pytest.mark.parametrize("opening", ['<tag attr="x', "<tag"])
+def test_incomplete_nonblock_tag_does_not_hide_heading(opening):
+    assert extract_anchors(opening + "\n## After\n") == {"after"}
+
+
+def test_inline_tag_does_not_protect_block_comment():
+    markdown = '<span title="first\n<!--\nsecond">text</span>\n\n## After\n'
+    assert extract_anchors(markdown) == set()
