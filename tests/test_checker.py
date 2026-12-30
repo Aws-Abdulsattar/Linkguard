@@ -104,6 +104,16 @@ def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
     assert {r.link.target: r.message for r in results if r.status == LinkStatus.BROKEN} == broken
 
 
+def test_folder_that_cannot_be_listed_leaves_its_anchor_unchecked(tmp_path: Path) -> None:
+    (tmp_path / "api").mkdir()
+    (tmp_path / "api" / "index.md").write_text("# API\n", encoding="utf-8")
+    (tmp_path / "start.md").write_text("[API](api#api)\n[Setup](api#setup)\n", encoding="utf-8")
+
+    with patch.object(Path, "iterdir", side_effect=PermissionError(13, "Permission denied")):
+        results = run_checks(tmp_path, internal_only=True)
+    assert [r.status for r in results] == [LinkStatus.OK, LinkStatus.OK]
+
+
 def test_top_anchor_is_valid_without_matching_heading(tmp_path: Path) -> None:
     (tmp_path / "guide.md").write_text("# Guide\n", encoding="utf-8")
     (tmp_path / "README.md").write_text(
