@@ -184,7 +184,7 @@ def extract_anchors(markdown_text: str) -> set[str]:
     markdown_text = _blank_frontmatter(markdown_text)
     anchors: set[str] = set()
     html_lines: list[str] = []
-    counts: dict[str, int] = {}
+    next_suffix: dict[str, int] = {}
     definitions = {}
     if "]:" in markdown_text:
         lines = _strip_html_comments(markdown_text).splitlines()
@@ -215,9 +215,12 @@ def extract_anchors(markdown_text: str) -> set[str]:
         if not base:
             continue
 
-        count = counts.get(base, 0)
-        slug = base if count == 0 else f"{base}-{count}"
-        counts[base] = count + 1
+        # Generated suffixes and literal heading text share the same IDs.
+        slug = base
+        while slug in next_suffix:
+            slug = f"{base}-{next_suffix[base]}"
+            next_suffix[base] += 1
+        next_suffix[slug] = 1
         anchors.add(slug)
 
     if "<" in markdown_text:

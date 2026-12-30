@@ -89,6 +89,20 @@ def test_heading_shortcut_images_and_literal_references() -> None:
     assert extract_anchors(md) == {"-home", "home-", "docsref-and-textref"}
 
 
+def test_heading_suffix_cannot_reuse_an_earlier_generated_slug() -> None:
+    headings = "## Duplicate\n## Duplicate\n## Duplicate-1\n## Duplicate"
+    assert extract_anchors(headings) == {"duplicate", "duplicate-1", "duplicate-1-1", "duplicate-2"}
+
+
+def test_heading_suffix_skips_existing_numbered_headings() -> None:
+    headings = "## Item\n## Item-1\n## Item-2\nItem\n====\n## Item"
+    assert extract_anchors(headings) == {"item", "item-1", "item-2", "item-3", "item-4"}
+
+
+def test_explicit_html_ids_do_not_reserve_heading_suffixes() -> None:
+    assert extract_anchors('<a id="item-1"></a>\n## Item\n## Item') == {"item", "item-1"}
+
+
 def test_extract_anchors_handles_duplicates_and_fences() -> None:
     md = """# Overview
 ## Usage
