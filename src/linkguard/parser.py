@@ -188,6 +188,7 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
     raw_depth: int | None = None
     raw_indent = 0
     list_indents: dict[int, list[int]] = {}
+    paragraphs: set[int] = set()
     attribute_quote: str | None = None
     attribute_depth = 0
     attribute_indent = 0
@@ -206,6 +207,7 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
         for previous_depth in list(list_indents):
             if previous_depth > depth:
                 del list_indents[previous_depth]
+                paragraphs.discard(previous_depth)
         if attribute_quote is not None and depth >= attribute_depth:
             attribute_line = quoted[offsets[attribute_depth] :].expandtabs(4)
             attribute_line_indent = len(attribute_line) - len(attribute_line.lstrip(" "))
@@ -241,33 +243,74 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
         if fence.is_open and depth < fence_depth:
             # Leaving the quote also ends any still-open fence inside it.
             fence = _FenceTracker()
+        # Prune exited list containers before a new fence or blockquote can
+        # return early. Lines inside an already-open literal block are not
+        # list markers or container transitions.
+        exited = False
         if not fence.is_open:
             fence_depth = depth
+            if quoted.strip():
+                for level in range(depth + 1):
+                    part = quoted[offsets[level] :].expandtabs(4)
+                    if not part.strip():
+                        continue
+                    part_indent = len(part) - len(part.lstrip(" "))
+                    stack = list_indents.get(level, [])
+                    while stack and part_indent < stack[-1]:
+                        stack.pop()
+                        if level == depth:
+                            exited = True
+                    if level < depth:
+                        paragraphs.discard(level)
         candidate = quoted[offsets[fence_depth] :]
         if fence_depth and candidate.startswith("    "):
             covered = fence.is_open
         else:
             covered = fence.covers(candidate)
         if covered:
+            paragraphs.discard(depth)
             yield "", ""
             continue
         indents = list_indents.setdefault(depth, [])
         if relative.strip():
-            while indents and indent < indents[-1]:
-                indents.pop()
             container = indents[-1] if indents else 0
             while (
                 (marker := _LIST_MARKER_RE.match(relative[container:]))
                 and len(marker[1]) < 4
                 and not _THEMATIC_BREAK_RE.match(relative[container:])
             ):
+                token = marker[0].strip()
+                # An ordered list starting other than 1 cannot interrupt
+                # paragraph text, but exiting a list item ends that context.
+                if (
+                    token[0].isdigit()
+                    and int(token[:-1]) != 1
+                    and depth in paragraphs
+                    and not exited
+                ):
+                    break
                 container += marker.end()
                 indents.append(container)
+                paragraphs.discard(depth)
         container = indents[-1] if indents else 0
         opening = _RAW_TEXT_OPEN_RE.match(relative, container)
         if opening and not _RAW_TEXT_CLOSE_RE.search(relative, opening.end()):
             raw_depth = depth
             raw_indent = container
+        content = relative[container:]
+        if (
+            not content.strip()
+            or opening
+            or _HTML_TAG_START_RE.match(content)
+            or _COMMENT_BLOCK_RE.match(content)
+            or _HEADING_RE.match(content)
+            or _SETEXT_RE.match(content)
+            or _THEMATIC_BREAK_RE.match(content)
+            or _REFERENCE_DEF_RE.match(content)
+        ):
+            paragraphs.discard(depth)
+        elif indent - container < 4 or depth in paragraphs:
+            paragraphs.add(depth)
         tag = _HTML_TAG_START_RE.match(relative, container)
         if (
             raw_depth is None

@@ -784,3 +784,55 @@ def test_incomplete_nonblock_tag_does_not_hide_heading(opening):
 def test_inline_tag_does_not_protect_block_comment():
     markdown = '<span title="first\n<!--\nsecond">text</span>\n\n## After\n'
     assert extract_anchors(markdown) == set()
+
+
+@pytest.mark.parametrize("block", ["```\ncode\n```", "> quote", ">", "~~~\n- literal\n~~~"])
+def test_top_level_block_exits_list_before_raw_html(block):
+    markdown = f"- item\n\n{block}\n\n  <pre>\n## Hidden\n</pre>\n\n## After\n"
+    assert extract_anchors(markdown) == {"after"}
+
+
+@pytest.mark.parametrize("marker", ["2.", "2)", "10.", "0002."])
+def test_ordered_marker_cannot_interrupt_paragraph_before_raw_html(marker):
+    markdown = f"paragraph\n{marker} <pre>\n   ## Visible\n\n## After\n"
+    assert extract_anchors(markdown) == {"visible", "after"}
+
+
+@pytest.mark.parametrize(
+    "before,marker",
+    [
+        ("paragraph\n\n", "2."),
+        ("paragraph\n", "1."),
+        ("1. item\n", "2."),
+        ("1) item\n", "2)"),
+        ("1. item\n", "2)"),
+        ("- item\n", "2."),
+        (" 1. item\n", "2."),
+        ("## Title\n", "2."),
+    ],
+)
+def test_ordered_marker_can_start_after_block_or_continue_list(before, marker):
+    markdown = f"{before}{marker} <pre>\n   ## Hidden\n\n## After\n"
+    expected = {"after", "title"} if before.startswith("##") else {"after"}
+    assert extract_anchors(markdown) == expected
+
+
+def test_ordered_marker_paragraph_context_inside_blockquote():
+    markdown = "> paragraph\n> 2. <pre>\n>    ## Visible\n\n## After\n"
+    assert extract_anchors(markdown) == {"visible", "after"}
+
+
+def test_ordered_marker_paragraph_context_inside_list():
+    markdown = "- paragraph\n  2. <pre>\n  ## Visible\n\n## After\n"
+    assert extract_anchors(markdown) == {"visible", "after"}
+
+
+def test_ordered_marker_can_start_nested_list_after_blank():
+    markdown = "- paragraph\n\n  2. <pre>\n     ## Hidden\n\n## After\n"
+    assert extract_anchors(markdown) == {"after"}
+
+
+@pytest.mark.parametrize("before, expected", [("paragraph\n", set()), ("paragraph\n\n", {"after"})])
+def test_ordered_marker_paragraph_context_for_multiline_attribute(before, expected):
+    markdown = before + '2. <div title="first\n   <!--\n   second">\n\n## After\n'
+    assert extract_anchors(markdown) == expected
