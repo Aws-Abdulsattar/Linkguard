@@ -8,7 +8,227 @@ from pathlib import Path
 
 from linkguard.models import LinkRef
 
+# Backslash escapes ASCII punctuation or a space inside a destination.
+_ESCAPE_CHAR = r"[!-/:-@\[-`{-~ ]"
+_TITLE = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))"""
+# An angle-bracket destination ends at ">", even if it contains parentheses.
+# For bare destinations, prefer one level of balanced parentheses and retain
+# the original first-')' fallback when the closing delimiter is missing.
+_DESTINATION = (
+    rf"\((<[^<>\r\n]*>|(?!<)(?:(?:\\{_ESCAPE_CHAR}|[^()\s]|\((?:\\{_ESCAPE_CHAR}|[^()\s])*\))+"
+    rf"|(?:\\{_ESCAPE_CHAR}|[^)\s])+))(?:\s+{_TITLE})?\)"
+)
+_LINK_LABEL = r"(?:\\.|[^\\\]])*"
+_DESTINATION_RE = re.compile(_DESTINATION)
+_INLINE_TOKEN_RE = re.compile(r"\\.|!?\[|\]|<(https?://[^\s<>]+)>", re.IGNORECASE)
+# Matches HTML anchor tags: <a href="..."> or <a href='...'>
+# Requires whitespace before href so attributes like data-href are ignored.
+_HTML_LINK_RE = re.compile(
+    r"""<a\b[^>]*\s+href\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+    re.IGNORECASE,
+)
+_HTML_IMAGE_RE = re.compile(
+    # Skip complete quoted attributes so src-like text inside alt is not a link.
+    r"""<img(?=\s)(?:[^<>"']|"[^"]*"|'[^']*')*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+    re.IGNORECASE,
+)
+_QUOTE_MARKER_RE = re.compile(r" {0,3}> ?")
+_QUOTE_INDENT_RE = re.compile(r"^[ >\t]+")
+# A comment that starts a line is an HTML block. Deeper indentation is code.
+_COMMENT_BLOCK_RE = re.compile(r" {0,3}<!--")
+# Inside these blocks "<!--" is plain text, up to the closing tag.
+_RAW_TEXT_OPEN_RE = re.compile(r" {0,3}<(script|style|pre|textarea)(?=[\s>]|$)", re.IGNORECASE)
+_RAW_TEXT_CLOSE_RE = re.compile(r"</(?:script|style|pre|textarea)>", re.IGNORECASE)
+_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
+_SETEXT_RE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
+# The info string after a backtick fence cannot hold a backtick: "```code```" is inline code.
+_FENCE_RE = re.compile(r"^\s*(?P<marker>`{3,}(?!.*`)|~{3,})(?P<info>.*)$")
+_INLINE_CODE_RE = re.compile(r"`[^`]+`")
+# Resolve images before links so a badge can mix inline and reference targets.
+_HEADING_TARGET = rf"(?:(?P<inline>{_DESTINATION})|\[(?P<ref>{_LINK_LABEL})\])"
+_HEADING_IMAGE_RE = re.compile(
+    rf"(?P<code>{_INLINE_CODE_RE.pattern})|!\[(?P<label>{_LINK_LABEL})\]{_HEADING_TARGET}?"
+)
+_HEADING_LINK_RE = re.compile(
+    rf"(?P<code>{_INLINE_CODE_RE.pattern})|\[(?P<label>{_LINK_LABEL})\]{_HEADING_TARGET}"
+)
+_HEADING_TAG_RE = re.compile(r"""</?[a-zA-Z][\w-]*(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>""")
+_EMPHASIS_RE = re.compile(r"(?<![\w\\])(_{1,2})(?![_\s])(.+?)(?<![\s_])\1(?!\w)")
+# Explicit anchors: attr_list "{#custom-id}", HTML id=/name= attributes,
+# and footnote definitions "[^1]:" (rendered as #fn:1 by MkDocs/Python-Markdown).
+_ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
+_FOOTNOTE_DEF_RE = re.compile(r"^\s{0,3}\[\^([^\]]+)\]:")
+
+# Any URI scheme (mailto:, vscode:, doi:, ...) or protocol-relative //host
+# destination can never be a repo file, so it is skipped like mailto today.
+# http(s) is the exception: those stay external and are still checked.
+_SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
+# A bare reference destination is not delimited by parentheses. A filename
+# such as "(notes).md" is still a plain destination.
+_REFERENCE_DEF_RE = re.compile(
+    r"""^ {0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|((?!\(\S*\)(?=\s|$))\S+))"""
+    r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$"""
+)
+_REFERENCE_USE_RE = re.compile(rf"!?(\[({_LINK_LABEL})\])(\[({_LINK_LABEL})\])?")
+
+
+class _FenceTracker:
+    """Follow fenced code blocks line by line, by the CommonMark rules."""
+
+    def __init__(self) -> None:
+        self._marker = ""
+
+    def covers(self, line: str) -> bool:
+        """Return whether a line belongs to a fenced block, its fence lines included."""
+        match = _FENCE_RE.match(line)
+        if not self._marker:
+            if match:
+                self._marker = match["marker"]
+            return match is not None
+        # Only the same character closes a fence, at least as often and with nothing after it.
+        if match and match["marker"].startswith(self._marker) and not match["info"].strip():
+            self._marker = ""
+        return True
+
+    @property
+    def is_open(self) -> bool:
+        """Return whether the next line continues a fenced block."""
+        return bool(self._marker)
+
+
+def _reference_label(label: str) -> str:
+    return " ".join(label.split()).casefold()
+
+
+def slugify_heading(heading: str, *, definitions: dict[str, str] | None = None) -> str:
+    """Convert a heading to a GitHub-style slug, checking references when given a document."""
+
+    def visible(match: re.Match[str]) -> str:
+        if match["code"] or _escaped_opening_bracket(match.string, match.start()):
+            return match[0]
+        if not match["inline"] and definitions is not None:
+            label = _reference_label(match["ref"] or match["label"])
+            if label not in definitions:
+                return match[0]
+        # Keep the image's punctuation until after strip() so adjacent spaces survive.
+        return "!" if match[0].startswith("!") else match["label"]
+
+    text = _HEADING_IMAGE_RE.sub(visible, heading)
+    text = _HEADING_LINK_RE.sub(visible, text)
+    # Leave code spans literal, including any apparent tags, entities and underscores.
+    parts = re.split(f"({_INLINE_CODE_RE.pattern})", text)
+    for i in range(0, len(parts), 2):
+        plain = _HEADING_TAG_RE.sub("", parts[i])
+        parts[i] = html.unescape(_EMPHASIS_RE.sub(r"\2", plain))
+    text = "".join(parts).strip().lower()
+    # Keep word characters, spaces, and hyphens
+    text = re.sub(r"[^\w\s-]", "", text)
+    # Each space becomes a hyphen, as on GitHub: punctuation between
+    # spaces leaves a double hyphen ("Tools & Utilities" -> "tools--utilities").
+    # Keep spaces left by leading or trailing images ("Title ![CI](ci.svg)" -> "title-").
+    return re.sub(r"\s", "-", text)
+
+
+def _blank_frontmatter(markdown_text: str) -> str:
+    """Empty the lines of a leading YAML block, so that line numbers stay the same."""
+    lines = markdown_text.splitlines()
+    # A --- with a blank line below is a thematic break, as in Pandoc.
+    if len(lines) < 2 or lines[0].lstrip("\ufeff").rstrip() != "---" or not lines[1].strip():
+        return markdown_text
+    for index, line in enumerate(lines[1:], start=1):
+        if line.rstrip() in ("---", "..."):
+            return "\n".join([""] * (index + 1) + lines[index + 1 :])
+    return markdown_text
+
+
+class _AnchorParser(HTMLParser):
+    """Read actual HTML attributes, including multiple anchors on the same tag."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.anchors: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for key, value in attrs:
+            if key in {"id", "name"} and value:
+                self.anchors.add(value.lower())
+
+
+def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
+    """Yield raw lines and their blockquote content; blank fenced lines separate headings.
+
+    Content is None for raw HTML, where only HTML anchors count.
+    """
+    fence = _FenceTracker()
+    fence_depth = 0
+    comment_depth: int | None = None
+    raw_depth: int | None = None
+    for line in lines:
+        # Keep each prefix boundary: '>' inside an open fence is code, not another quote.
+        # Expand only indentation, not a tab within the heading text itself.
+        quoted = line
+        if "\t" in line and ">" in line:
+            quoted = _QUOTE_INDENT_RE.sub(lambda m: m[0].expandtabs(4), line)
+        offsets = [0]
+        while marker := _QUOTE_MARKER_RE.match(quoted, offsets[-1]):
+            offsets.append(marker.end())
+        depth = len(offsets) - 1
+        if comment_depth is not None and depth >= comment_depth:
+            # Nothing in a comment block renders, so fences there never open.
+            _, closed, rest = line.partition("-->")
+            if closed:
+                comment_depth = None
+            # HTML after the closing delimiter still renders, but is not Markdown.
+            yield rest, None
+            continue
+        comment_depth = None
+        if raw_depth is not None and depth >= raw_depth:
+            if _RAW_TEXT_CLOSE_RE.search(line):
+                raw_depth = None
+            yield line, None
+            continue
+        raw_depth = None
+        if fence.is_open and depth < fence_depth:
+            # Leaving the quote also ends any still-open fence inside it.
+            fence = _FenceTracker()
+        if not fence.is_open:
+            fence_depth = depth
+        candidate = quoted[offsets[fence_depth] :]
+        if fence_depth and candidate.startswith("    "):
+            covered = fence.is_open
+        else:
+            covered = fence.covers(candidate)
+        if covered:
+            yield "", ""
+            continue
+        opening = _RAW_TEXT_OPEN_RE.match(quoted, offsets[-1])
+        if opening and not _RAW_TEXT_CLOSE_RE.search(quoted, opening.end()):
+            raw_depth = depth
+        start = _COMMENT_BLOCK_RE.match(quoted, offsets[-1])
+        if start and "-->" not in quoted[start.end() - 2 :]:
+            comment_depth = depth
+            yield "", ""
+            continue
+        yield line, quoted[offsets[-1] :] if depth else line
+
+
+def extract_anchors(markdown_text: str) -> set[str]:
+    """Return heading slugs and explicit anchors in a Markdown document."""
+    markdown_text = _blank_frontmatter(markdown_text)
+    anchors: set[str] = set()
+    html_lines: list[str] = []
+    next_suffix: dict[str, int] = {}
+    definitions = {}
+    if "]:" in markdown_text:
+        lines = _strip_html_comments(markdown_text).splitlines()
+        definitions = _reference_definitions(_link_content_lines(lines))
+
+    previous = ""
     for line, content in _anchor_lines(markdown_text.splitlines()):
+        if content is None:
+            html_lines.append(line)
+            previous = ""
+            continue
         anchors.update(match.group(1).lower() for match in _ATTR_ID_RE.finditer(line))
         html_lines.append(_INLINE_CODE_RE.sub("", line))
         footnote = _FOOTNOTE_DEF_RE.match(line)

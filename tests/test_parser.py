@@ -673,3 +673,47 @@ def test_inline_code_with_three_backticks_does_not_open_a_fence() -> None:
     links, anchors = _links_and_anchors("```code``` and [a link](a.md)", "# Title")
     assert links == [(1, "a.md")]
     assert anchors == {"title"}
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "<!--\n```bash\n-->\n\n## After\n",
+        "> <!--\n> ~~~\n> -->\n\n## After\n",
+        "> <!--\n```\nx\n```\n## After\n",
+    ],
+)
+def test_commented_out_fence_does_not_hide_later_headings(markdown):
+    assert "after" in extract_anchors(markdown)
+
+
+def test_commented_out_heading_is_not_an_anchor():
+    assert extract_anchors("<!--\n## Gone\n-->\n## Kept\n") == {"kept"}
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    ["```\n<!--\n```\n## After\n", "    <!--\n\n## After\n", "Use `<!--` here.\n## After\n"],
+)
+def test_literal_comment_marker_does_not_hide_headings(markdown):
+    assert "after" in extract_anchors(markdown)
+
+
+def test_html_after_a_comment_block_still_gives_anchors():
+    assert extract_anchors('<!--\nhidden\n--> <a id="kept"></a>\n') == {"kept"}
+
+
+@pytest.mark.parametrize("tag", ["script", "style", "pre", "textarea"])
+def test_comment_marker_in_raw_text_block_does_not_hide_headings(tag):
+    assert "after" in extract_anchors(f"<{tag}>\n<!--\n</{tag}>\n\n## After\n")
+
+
+@pytest.mark.parametrize(
+    "body", ["## Hidden", "```\n## Hidden\n```", "Hidden\n---"], ids=["atx", "fenced", "setext"]
+)
+def test_raw_text_block_has_no_markdown_headings(body):
+    assert extract_anchors(f"<pre>\n{body}\n</pre>\n\n## After\n") == {"after"}
+
+
+def test_html_anchor_inside_pre_block_still_counts():
+    assert extract_anchors('<pre>\n<a id="kept"></a>\n</pre>\n') == {"kept"}
