@@ -24,18 +24,22 @@ $ linkguard . --fix-redirects
 
 Fixed 1 redirected link(s).
 
-Summary: 12 ok, 1 redirects, 1 broken, 0 skipped.
+Summary: 12 ok, 1 redirects, 1 broken, 0 reviews, 0 skipped.
 ```
 
 ## Features
 
 - **Markdown autolinks:** Checks HTTP and HTTPS URLs in angle brackets, such as `<https://example.com/docs>`. Email addresses and examples in code spans or fenced blocks are skipped.
-- **Internal link & anchor checks:** Verifies relative file paths, images, and GitHub-style `#heading` anchors.
-  Angle brackets preserve parentheses in the target, as in `[Guide](<docs(v2).md> "Title")`.
+- **Internal link & anchor checks:** Verifies relative file paths, images, and GitHub-style `#heading` anchors. Duplicate headings skip suffixes already used by earlier headings, including ones ending in `-1` or `-2`.
+  Labels can span lines and contain balanced brackets, as in `[@dependabot[bot]](updates.md)`.
+  Angle brackets preserve spaces and parentheses in the target, as in `[Guide](<docs v2(1).md> 'Title')`.
+  Single-quoted, double-quoted and parenthesized titles are separate from the path.
   HTML `id` and `name` attributes on any element also count as anchors.
   Heading anchors keep inline link labels and omit images. For example, `## [Guide](docs.md)` gives `#guide` and `## Title [![CI](badge.svg)](ci-url)` gives `#title-`.
+  Defined reference links use their labels too. HTML tags and emphasis markers drop out, entities are decoded, and underscores in names like `snake_case` stay.
 - **HTML images:** Checks single- and double-quoted `src` values in `<img>` tags alongside Markdown images.
 - **Redirect detection:** Flags `301`/`308` permanent redirects and prints the final destination URL so you can update stale links before they break.
+- **External anchor review:** When an external link carries a `#fragment`, Linkguard fetches the destination HTML and looks for a matching `id` or `name`. A missing or unconfirmable anchor is reported as `[REVIEW]`, not broken, because headings may render client-side. `--fix-redirects` still rewrites a permanent redirect, preserving the written fragment when the redirect target omits one, while leaving the review warning visible. Fragments into non-HTML files are only flagged after a permanent redirect.
 - **Zero runtime dependencies:** Uses Python 3.11+ standard library only for fast installs in CI.
 - **CI & GitHub Action ready:** Exits with code `1` on failures and supports `--json` output.
 - **Tested on real repositories:** See [real-repository testing](./docs/real-repository-testing.md) for results on httpx, the Rust Book, mkdocs-material, and more—including the known limits.
@@ -102,7 +106,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Aws-Abdulsattar/Linkguard@v0.2.0
+      - uses: Aws-Abdulsattar/Linkguard@v0.5.0
         with:
           strict-redirects: "true"
 ```
@@ -129,14 +133,15 @@ today. Pinning the Action itself to a full commit SHA works the same way.
 ```yaml
 repos:
   - repo: https://github.com/Aws-Abdulsattar/Linkguard
-    rev: v0.2.0
+    rev: v0.5.0
     hooks:
       - id: linkguard
 ```
 
 ## Exit codes
 
-- `0` — clean (redirects only fail with `--strict-redirects`). A scan
+- `0` — clean (redirects only fail with `--strict-redirects`, and
+  `[REVIEW]` warnings do not fail on their own). A scan
   that finds no Markdown files also passes by default (use
   `--fail-on-empty` to make it exit `1`), with a `[WARNING]` that
   nothing was checked (JSON output reports `files_scanned` and

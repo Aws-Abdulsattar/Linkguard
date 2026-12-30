@@ -6,11 +6,26 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Report external `#fragment` links as `[REVIEW]` when the anchor is missing from, or cannot be confirmed in, the destination HTML, instead of calling them broken. Permanent redirects keep their fragment when rewritten with `--fix-redirects`, while the review warning remains visible (#52).
+- Resolve links to rendered pages, such as `./routing` or `ch03.html` in VitePress and mdBook projects, to their Markdown source before reporting them broken, and check their anchors there. An anchor on a link to a folder is checked in its `index.md`, unless the folder has a README or a page of the same name beside it (#68).
+- Skip links to a repository's own GitHub pages, such as `../../releases` in the root README, instead of reporting them as missing files. Any other link that leaves the repository is reported as `[REVIEW]`, whatever exists beside the checkout (#105).
+
 ### Fixed
 
+- Avoid false missing-anchor reports when a heading and a generated duplicate suffix share an ID (#98).
+- Recognize ATX headings inside blockquotes, including nested quotes and duplicate heading suffixes (#58).
+- Check inline links with nested brackets, multiline labels and single-quoted or parenthesized titles. Redirect fixes use the destination line even when the label starts earlier (#66).
+- Close a fenced code block only at a fence of the same character that is at least as long and has no info string, so documentation that shows Markdown inside Markdown is no longer scanned out of step (#63).
+- Build heading anchors from visible text, ignoring HTML tags, emphasis marks and reference targets while preserving identifiers and code (#64).
+- Skip links in indented Markdown code and respect escaped link-label brackets, while retaining paragraph and list continuations (#79).
 - Read complete angle-bracket destinations that contain parentheses and ignore parenthesised reference definitions (#81).
 - Recognize `id` and `name` anchors on any HTML element so links to terms, spans, and other elements pass validation (#57).
+- Decode backslash escapes in Markdown link destinations (`\(`, `\)`, `\ `, ...), so links such as `file\(1\).md` and `my\ file.md` are checked against `file(1).md` and `my file.md` instead of reported broken (#80).
 - Skip destinations with a URI scheme (`vscode:`, `obsidian://`, `doi:`, ...) or a protocol-relative `//host` target instead of reporting them as broken file paths; relative/absolute paths and http(s) links are unchanged (#54).
+- Skip YAML frontmatter when collecting links and heading anchors, so its last line is no longer read as a heading that can hide a broken link (#67).
+- Add regression tests confirming that leading and trailing emoji in headings keep the hyphens from adjacent spaces, as GitHub does (#53).
 
 ## [0.5.0] - 2026-12-24
 

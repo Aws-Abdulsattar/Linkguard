@@ -1,11 +1,16 @@
 """Internal and external link verification logic."""
 
+import http.client
+import mimetypes
+import os.path
 import re
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from linkguard import __version__
 from linkguard.models import CheckResult, LinkRef, LinkStatus
@@ -13,6 +18,52 @@ from linkguard.parser import extract_anchors, extract_links
 
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build"}
 _USER_AGENT = f"linkguard-cli/{__version__} (+https://github.com/Aws-Abdulsattar/Linkguard)"
+_MAX_HTML_BYTES = 2_000_000
+# Only the built-in types, so that the result does not depend on the machine's own list.
+_MEDIA_TYPES = mimetypes.MimeTypes()
+# A page can be named after "node.js", whose type is an application type before Python 3.12.
+_PAGE_TYPES = ("text/", "application/javascript")
+# What GitHub serves under /owner/repo/ besides files.
+_GITHUB_PAGES = frozenset(
+    "actions archive blob branches commit commits compare contributors discussions graphs issues "
+    "labels milestone milestones network packages projects pull pulls pulse raw releases security "
+    "stargazers tags tree wiki".split()
+)
+
+
+@dataclass(frozen=True)
+class _AnchorLookup:
+    """Result of looking for a fragment target in a fetched destination."""
+
+    anchors: set[str] | None
+    complete: bool = True
+    reason: str = ""
+    not_html: bool = False
+    final_url: str = ""
+
+
+@dataclass(frozen=True)
+class _RequestResult:
+    """Outcome of the HEAD (or fallback GET) request for an external link."""
+
+    status: int
+    final_url: str
+    permanent_redirect_code: int | None
+    content_type: str = ""
+    redirect_fragment: str | None = None
+
+
+class _HTMLAnchorParser(HTMLParser):
+    """Collect exact ``id`` and ``name`` fragment targets from HTML."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.anchors: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for key, value in attrs:
+            if key in {"id", "name"} and value:
+                self.anchors.add(value)
 
 
 class _RedirectTracker(urllib.request.HTTPRedirectHandler):
@@ -20,10 +71,18 @@ class _RedirectTracker(urllib.request.HTTPRedirectHandler):
 
     def __init__(self) -> None:
         self.permanent_redirect_code: int | None = None
+        self.redirect_fragment: str | None = None
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if code in (301, 308) and self.permanent_redirect_code is None:
             self.permanent_redirect_code = code
+        location = headers.get("Location", "") if headers is not None else ""
+        # ``Location: /new#`` explicitly clears the fragment, unlike
+        # ``Location: /new``. urllib drops the trailing ``#`` from the
+        # final URL, so remember any explicit fragment here. A later
+        # redirect without one inherits it, so only update on ``#``.
+        if "#" in location:
+            self.redirect_fragment = urlsplit(location).fragment
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -53,6 +112,70 @@ def _get_anchors(file_path: Path, cache: dict[Path, set[str]]) -> set[str]:
     return cache[resolved]
 
 
+def _markdown_source(route: Path) -> Path | None:
+    """Find the Markdown file behind a rendered route (``guide`` or ``guide.html``)."""
+    media_type = _MEDIA_TYPES.guess_type(route.name)[0]
+    is_asset = media_type is not None and not media_type.startswith(_PAGE_TYPES)
+    if is_asset or route.suffix.lower() in {".md", ".markdown"}:
+        return None
+    source = route.with_suffix(".md") if route.suffix.lower() == ".html" else Path(f"{route}.md")
+    # Path.is_file() raises before Python 3.14 when ".md" makes the name too long.
+    return source if os.path.isfile(source) else None
+
+
+def _folder_index(folder: Path) -> Path | None:
+    """Find the ``index.md`` whose headings an anchor on a link to a folder means."""
+    index = folder / "index.md"
+    # Path.is_file() raises before Python 3.14 for a locked folder or a name too long.
+    if not os.path.isfile(index) or os.path.isfile(f"{folder}.md"):
+        return None
+    try:
+        # GitHub shows the README for a folder.
+        has_readme = any(
+            entry.name.lower().partition(".")[0] == "readme" and os.path.isfile(entry)
+            for entry in folder.iterdir()
+        )
+    except OSError:
+        return None  # without a listing, a README cannot be ruled out
+    return None if has_readme else index
+
+
+def _repository_root(folder: Path) -> Path | None:
+    """Return the nearest folder with a .git, which is a file in a worktree or a submodule."""
+    return next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None)
+
+
+def _check_outside_repository(link: LinkRef, raw_path: str, root: Path) -> CheckResult | None:
+    """Judge a relative path that leaves the repository, or return None if it stays inside."""
+    source_dir = Path(os.path.abspath(link.source_file.parent))
+    repository = _repository_root(source_dir)
+    top = repository or Path(os.path.abspath(root.parent if root.is_file() else root))
+    # Counted by name: on disk, ".." stops at the top of the file system.
+    parts = list(source_dir.relative_to(top).parts)
+    levels_above = 0
+    for part in raw_path.split("/"):
+        if part == ".." and parts:
+            parts.pop()
+        elif part == "..":
+            levels_above += 1
+        elif part not in {"", "."}:
+            parts.append(part)
+
+    # GitHub shows a file under /owner/repo/blob/<branch>/, so two levels up is /owner/repo/.
+    if levels_above == 2 and (not parts or parts[0] in _GITHUB_PAGES):
+        return CheckResult(
+            link=link, status=LinkStatus.SKIPPED, message="Links to a GitHub page of the repository"
+        )
+    # Without a .git, the scanned folder may be a part of the repository.
+    if levels_above and repository:
+        return CheckResult(
+            link=link,
+            status=LinkStatus.REVIEW,
+            message=f"Target is outside the repository and was not checked: {raw_path}",
+        )
+    return None
+
+
 def check_internal_link(
     link: LinkRef,
     root: Path,
@@ -68,14 +191,21 @@ def check_internal_link(
     elif raw_path.startswith("/"):
         target_path = root / raw_path.lstrip("/")
     else:
+        if ".." in raw_path.split("/"):
+            outside = _check_outside_repository(link, raw_path, root)
+            if outside is not None:
+                return outside
         target_path = link.source_file.parent / raw_path
 
     if not target_path.exists():
-        return CheckResult(
-            link=link,
-            status=LinkStatus.BROKEN,
-            message=f"Target does not exist: {target_path}",
-        )
+        source = _markdown_source(target_path)
+        if source is None:
+            return CheckResult(
+                link=link,
+                status=LinkStatus.BROKEN,
+                message=f"Target does not exist: {target_path}",
+            )
+        target_path = source
 
     # HTML treats #top (case-insensitive) as a document-top fragment.
     if anchor.lower() == "top":
@@ -93,6 +223,9 @@ def check_internal_link(
     if re.fullmatch(r"L\d+(?:-L\d+)?", anchor):
         return CheckResult(link=link, status=LinkStatus.OK)
 
+    if anchor and target_path.is_dir():
+        target_path = _folder_index(target_path) or target_path
+
     if anchor and target_path.is_file() and target_path.suffix.lower() in {".md", ".markdown"}:
         anchors = _get_anchors(target_path, anchor_cache)
         if anchor not in anchors:
@@ -105,7 +238,7 @@ def check_internal_link(
     return CheckResult(link=link, status=LinkStatus.OK)
 
 
-def _request_url(url: str, method: str, timeout: float) -> tuple[int, str, int | None]:
+def _request_url(url: str, method: str, timeout: float) -> _RequestResult:
     tracker = _RedirectTracker()
     opener = urllib.request.build_opener(tracker)
     req = urllib.request.Request(
@@ -114,7 +247,181 @@ def _request_url(url: str, method: str, timeout: float) -> tuple[int, str, int |
         headers={"User-Agent": _USER_AGENT, "Accept": "*/*"},
     )
     with opener.open(req, timeout=timeout) as resp:
-        return resp.status, resp.geturl(), tracker.permanent_redirect_code
+        return _RequestResult(
+            status=resp.status,
+            final_url=resp.geturl(),
+            permanent_redirect_code=tracker.permanent_redirect_code,
+            content_type=resp.headers.get("Content-Type", ""),
+            redirect_fragment=tracker.redirect_fragment,
+        )
+
+
+def _is_github_url(url: str) -> bool:
+    return (urlsplit(url).hostname or "").lower() in {"github.com", "www.github.com"}
+
+
+def _fragment_to_verify(url: str) -> tuple[str, str] | None:
+    """Return ``(raw, decoded)`` for a fragment worth checking, if any."""
+    # A text-fragment directive (``#setup:~:text=words``) is not part of
+    # the element id; the browser navigates to ``setup`` first.
+    raw_fragment = urlsplit(url).fragment.split(":~:", maxsplit=1)[0]
+    fragment = unquote(raw_fragment)
+    if not fragment or fragment.lower() == "top":
+        return None
+    # GitHub line anchors and its prefixed top anchor only have their
+    # special meaning on GitHub itself.
+    if _is_github_url(url) and (
+        fragment.lower() == "user-content-top" or re.fullmatch(r"L\d+(?:-L\d+)?", fragment)
+    ):
+        return None
+    return raw_fragment, fragment
+
+
+def _fragment_candidates(fragment: str, *, github: bool) -> set[str]:
+    candidates = {fragment}
+    # GitHub renders Markdown heading ids with this prefix while links
+    # normally use the bare slug. The reverse is not equivalent: a link
+    # written with the prefix only matches that exact id in a browser.
+    # Other sites get exact matching only.
+    if github and not fragment.startswith("user-content-"):
+        candidates.add(f"user-content-{fragment}")
+    return candidates
+
+
+def _html_anchors(body: bytes, content_type: str) -> set[str] | None:
+    """Extract fragment targets, or return None when the body is not HTML."""
+    media_type = content_type.partition(";")[0].strip().lower()
+    if media_type not in {"text/html", "application/xhtml+xml", ""}:
+        return None
+    if not media_type and not re.match(rb"\s*(?:<!doctype\s+html|<html\b)", body, re.I):
+        return None
+
+    charset_match = re.search(r"charset=([^\s;]+)", content_type, re.I)
+    if charset_match:
+        charset = charset_match.group(1).strip("\"'")
+    else:
+        meta_match = re.search(rb"<meta[^>]+charset=[\"'']?([A-Za-z0-9_.:-]+)", body[:1024], re.I)
+        charset = meta_match.group(1).decode("ascii") if meta_match else "utf-8"
+    try:
+        text = body.decode(charset, errors="replace")
+    except LookupError:
+        text = body.decode("utf-8", errors="replace")
+
+    parser = _HTMLAnchorParser()
+    parser.feed(text)
+    parser.close()
+    return parser.anchors
+
+
+def _fetch_anchor_lookup(url: str, timeout: float) -> _AnchorLookup:
+    """Fetch a destination page and collect its HTML fragment targets."""
+    tracker = _RedirectTracker()
+    opener = urllib.request.build_opener(tracker)
+    req = urllib.request.Request(
+        url,
+        method="GET",
+        headers={
+            "User-Agent": _USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+        },
+    )
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            body = resp.read(_MAX_HTML_BYTES + 1)
+            content_type = resp.headers.get("Content-Type", "")
+            final_url = resp.geturl()
+    except urllib.error.HTTPError as exc:
+        return _AnchorLookup(None, reason=f"destination returned HTTP {exc.code} to GET")
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+        # Includes IncompleteRead from a body that ends mid-chunk: the
+        # anchor is unconfirmed, not a reason to abort the whole scan.
+        return _AnchorLookup(None, reason=f"destination could not be fetched: {exc}")
+
+    anchors = _html_anchors(body[:_MAX_HTML_BYTES], content_type)
+    if anchors is None:
+        return _AnchorLookup(
+            None, reason="destination is not HTML", not_html=True, final_url=final_url
+        )
+    return _AnchorLookup(anchors, complete=len(body) <= _MAX_HTML_BYTES, final_url=final_url)
+
+
+def _same_destination(left: str, right: str) -> bool:
+    a, b = urlsplit(left), urlsplit(right)
+    try:
+        same_port = a.port == b.port
+    except ValueError:
+        same_port = a.netloc.lower() == b.netloc.lower()
+    return (
+        a.scheme.lower() == b.scheme.lower()
+        and (a.hostname or "").lower() == (b.hostname or "").lower()
+        and same_port
+        and a.path.rstrip("/") == b.path.rstrip("/")
+        and a.query == b.query
+    )
+
+
+def _external_anchor_issue(
+    final_url: str,
+    timeout: float,
+    *,
+    permanent_redirect: bool,
+    head_content_type: str = "",
+) -> str | None:
+    """Describe why an external fragment needs review, or None if it checks out."""
+    # A redirect target may name its own fragment; otherwise final_url
+    # already carries the written fragment forward.
+    fragment_info = _fragment_to_verify(final_url)
+    if fragment_info is None:
+        return None
+    _, fragment = fragment_info
+    head_media_type = head_content_type.partition(";")[0].strip().lower()
+    if (
+        head_media_type
+        and head_media_type not in {"text/html", "application/xhtml+xml"}
+        and not permanent_redirect
+    ):
+        # HEAD already showed a PDF or similar; its fragment is a page or
+        # application parameter, and a failed GET must not invent a review.
+        return None
+    lookup = _fetch_anchor_lookup(final_url, timeout)
+    if lookup.final_url and not _same_destination(final_url, lookup.final_url):
+        return (
+            f"anchor #{fragment} could not be confirmed because fetching the "
+            f"destination landed at {lookup.final_url}; review it manually"
+        )
+
+    if lookup.anchors is not None:
+        if _fragment_candidates(fragment, github=_is_github_url(final_url)) & lookup.anchors:
+            return None
+        if lookup.complete:
+            return (
+                f"anchor #{fragment} was not found at the destination; "
+                "review it manually (it may be rendered client-side)"
+            )
+        return (
+            f"anchor #{fragment} could not be confirmed in the first "
+            f"{_MAX_HTML_BYTES} bytes of the destination; review it manually"
+        )
+
+    # Fragments into PDFs and other non-HTML files are often page or
+    # application parameters rather than headings. Only a permanent move
+    # makes their survival worth a manual-review warning.
+    if lookup.not_html and not permanent_redirect:
+        return None
+    return f"anchor #{fragment} could not be confirmed ({lookup.reason}); review it manually"
+
+
+def _with_original_fragment(
+    url: str, final_url: str, *, redirect_fragment: str | None = None
+) -> str:
+    """Apply redirect fragment rules to the reported final URL."""
+    final_parts = urlsplit(final_url)
+    if redirect_fragment is not None:
+        return urlunsplit(final_parts._replace(fragment=redirect_fragment))
+    original_fragment = urlsplit(url).fragment
+    if not original_fragment or final_parts.fragment:
+        return final_url
+    return urlunsplit(final_parts._replace(fragment=original_fragment))
 
 
 def check_external_link(link: LinkRef, timeout: float = 10.0) -> CheckResult:
@@ -122,10 +429,10 @@ def check_external_link(link: LinkRef, timeout: float = 10.0) -> CheckResult:
     url = link.target
     try:
         try:
-            code, final_url, perm_code = _request_url(url, "HEAD", timeout)
+            request_result = _request_url(url, "HEAD", timeout)
         except urllib.error.HTTPError as exc:
             if exc.code in (403, 405):
-                code, final_url, perm_code = _request_url(url, "GET", timeout)
+                request_result = _request_url(url, "GET", timeout)
             else:
                 raise
     except urllib.error.HTTPError as exc:
@@ -142,13 +449,42 @@ def check_external_link(link: LinkRef, timeout: float = 10.0) -> CheckResult:
             message=f"Request failed: {exc}",
         )
 
-    if perm_code is not None and final_url.rstrip("/") != url.rstrip("/"):
+    code = request_result.status
+    perm_code = request_result.permanent_redirect_code
+    final_url = _with_original_fragment(
+        url,
+        request_result.final_url,
+        redirect_fragment=request_result.redirect_fragment,
+    )
+    permanent_redirect = perm_code is not None and final_url.rstrip("/") != url.rstrip("/")
+    anchor_issue = _external_anchor_issue(
+        final_url,
+        timeout,
+        permanent_redirect=permanent_redirect,
+        head_content_type=request_result.content_type,
+    )
+
+    if anchor_issue is not None:
+        message = anchor_issue
+        if permanent_redirect:
+            message = f"Permanent redirect ({perm_code}) -> {final_url}; {anchor_issue}"
+        return CheckResult(
+            link=link,
+            status=LinkStatus.REVIEW,
+            status_code=perm_code if permanent_redirect else code,
+            final_url=final_url,
+            message=message,
+            permanent_redirect_code=perm_code if permanent_redirect else None,
+        )
+
+    if permanent_redirect:
         return CheckResult(
             link=link,
             status=LinkStatus.REDIRECT,
             status_code=perm_code,
             final_url=final_url,
             message=f"Permanent redirect ({perm_code}) -> {final_url}",
+            permanent_redirect_code=perm_code,
         )
 
     return CheckResult(link=link, status=LinkStatus.OK, status_code=code, final_url=final_url)
@@ -225,6 +561,7 @@ def run_checks(
                 status_code=base.status_code,
                 final_url=base.final_url,
                 message=base.message,
+                permanent_redirect_code=base.permanent_redirect_code,
             )
         )
 

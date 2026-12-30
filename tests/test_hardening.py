@@ -9,7 +9,7 @@ from linkguard.cli import main
 from linkguard.config import load_config
 from linkguard.fixer import apply_redirect_fixes
 from linkguard.models import CheckResult, LinkRef, LinkStatus
-from linkguard.parser import slugify_heading
+from linkguard.parser import extract_links, slugify_heading
 
 
 def test_scan_root_containing_build_segment_is_not_false_clean(tmp_path: Path) -> None:
@@ -61,7 +61,7 @@ def test_no_markdown_files_passes_with_a_warning(tmp_path: Path, capsys) -> None
     assert "[WARNING]" in captured.out
     assert "No Markdown files found" in captured.out
     assert "nothing was checked" in captured.out
-    assert "0 ok, 0 redirects, 0 broken, 0 skipped" in captured.out
+    assert "0 ok, 0 redirects, 0 broken, 0 reviews, 0 skipped" in captured.out
 
 
 def test_no_markdown_files_json_reports_files_scanned(tmp_path: Path, capsys) -> None:
@@ -107,6 +107,17 @@ def test_malformed_config_is_reported(tmp_path: Path, capsys) -> None:
     err = capsys.readouterr().err
     assert "invalid TOML" in err
     assert "fix the syntax error" in err
+
+
+def test_multiline_link_redirect_updates_the_destination_line(tmp_path: Path) -> None:
+    doc = tmp_path / "readme.md"
+    doc.write_text("[a long\nlabel](https://example.org/old 'Guide')\n", encoding="utf-8")
+    links = extract_links(doc, doc.read_text(encoding="utf-8"))
+    assert [(link.target, link.line_number) for link in links] == [("https://example.org/old", 1)]
+    link = links[0]
+    result = CheckResult(link, LinkStatus.REDIRECT, final_url="https://example.org/new")
+    assert apply_redirect_fixes([result]) == 1
+    assert doc.read_text(encoding="utf-8") == "[a long\nlabel](https://example.org/new 'Guide')\n"
 
 
 def test_fixer_does_not_count_unreplaced_links(tmp_path: Path) -> None:

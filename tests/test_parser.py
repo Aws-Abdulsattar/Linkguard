@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from linkguard.parser import extract_anchors, extract_links, slugify_heading
 
 
@@ -11,6 +13,43 @@ def test_slugify_heading() -> None:
     # GitHub keeps a double hyphen where punctuation sat between spaces.
     assert slugify_heading("AI-Powered & Next-Gen IDEs") == "ai-powered--next-gen-ides"
     assert slugify_heading("Version Control & Tools") == "version-control--tools"
+
+
+# GitHub removes emoji but keeps adjacent spaces as hyphens, e.g.
+# https://github.com/ElYusubov/AWESOME-Azure-Bicep#awesome-azure-bicep-
+@pytest.mark.parametrize(
+    ("heading", "expected"),
+    [
+        ("Awesome Azure Bicep 🚀", "awesome-azure-bicep-"),
+        ("🚀 Getting Started", "-getting-started"),
+        ("🚀 Both 🚀", "-both-"),
+        ("🚀Title🚀", "title"),
+        ("Title   ", "title"),
+        ("Getting Started!  ", "getting-started"),
+        ("Title !", "title-"),
+        ("-Hyphen-", "-hyphen-"),
+        ("Version Control & Tools", "version-control--tools"),
+    ],
+)
+def test_heading_slugs_keep_hyphens_from_edge_emoji(heading: str, expected: str) -> None:
+    assert slugify_heading(heading) == expected
+    assert extract_anchors(f"## {heading}") == {expected}
+
+
+def test_duplicate_emoji_headings_keep_edge_hyphens() -> None:
+    md = """## Awesome Azure Bicep 🚀 ##
+## 🚀 Getting Started
+## Awesome Azure Bicep 🚀
+
+🚀 Getting Started
+------------------
+"""
+    assert extract_anchors(md) == {
+        "awesome-azure-bicep-",
+        "awesome-azure-bicep--1",
+        "-getting-started",
+        "-getting-started-1",
+    }
 
 
 def test_heading_links_use_their_visible_text() -> None:
@@ -33,6 +72,74 @@ def test_linked_heading_shares_the_plain_heading_counter() -> None:
     assert extract_anchors("## [Usage](docs.md)\n## Usage") == {"usage", "usage-1"}
 
 
+def test_heading_tags_and_entities_use_the_visible_text() -> None:
+    assert slugify_heading('Style Guide <span id="x"></span>') == "style-guide"
+    assert slugify_heading('A <em title="x > y">caf&eacute;</em>') == "a-café"
+    assert slugify_heading("Tom &amp; Jerry") == "tom--jerry"
+    assert slugify_heading("&lt;tag&gt; &#38; Tea") == "tag--tea"
+    assert extract_anchors('## <span id="old">Guide</span>\n## Guide') == {
+        "old",
+        "guide",
+        "guide-1",
+    }
+
+
+def test_heading_emphasis_preserves_identifiers_and_literal_code() -> None:
+    assert slugify_heading("_Quick start_ and __snake_case__") == "quick-start-and-snake_case"
+    assert slugify_heading("a_b_c and foo__bar__baz") == "a_b_c-and-foo__bar__baz"
+    assert slugify_heading("`_x_ <em> &amp;` and _x_") == "_x_-em-amp-and-x"
+    assert slugify_heading("See <https://example.com>") == "see-httpsexamplecom"
+
+
+def test_heading_references_use_definitions_even_when_they_follow_the_heading() -> None:
+    md = """## Read [_the guide_][My   Docs]
+Status [![CI][badge]][build]
+============================
+## ![CI][badge] News
+## Build [![CI](ci.svg)][build]
+## [Not linked][missing]
+
+[my docs]: guide.md
+[badge]: ci.svg
+[build]: run.md
+"""
+    assert extract_anchors(md) == {
+        "read-the-guide",
+        "status-",
+        "-news",
+        "build-",
+        "not-linkedmissing",
+    }
+
+
+def test_heading_shortcut_images_and_literal_references() -> None:
+    md = """[Logo]: logo.svg
+
+## ![Logo] Home
+## Home ![Logo][]
+## `[Docs][ref]` and [Text][ref]
+
+```
+[ref]: hidden.md
+```
+"""
+    assert extract_anchors(md) == {"-home", "home-", "docsref-and-textref"}
+
+
+def test_heading_suffix_cannot_reuse_an_earlier_generated_slug() -> None:
+    headings = "## Duplicate\n## Duplicate\n## Duplicate-1\n## Duplicate"
+    assert extract_anchors(headings) == {"duplicate", "duplicate-1", "duplicate-1-1", "duplicate-2"}
+
+
+def test_heading_suffix_skips_existing_numbered_headings() -> None:
+    headings = "## Item\n## Item-1\n## Item-2\nItem\n====\n## Item"
+    assert extract_anchors(headings) == {"item", "item-1", "item-2", "item-3", "item-4"}
+
+
+def test_explicit_html_ids_do_not_reserve_heading_suffixes() -> None:
+    assert extract_anchors('<a id="item-1"></a>\n## Item\n## Item') == {"item", "item-1"}
+
+
 def test_extract_anchors_handles_duplicates_and_fences() -> None:
     md = """# Overview
 ## Usage
@@ -43,6 +150,57 @@ def test_extract_anchors_handles_duplicates_and_fences() -> None:
 """
     anchors = extract_anchors(md)
     assert anchors == {"overview", "usage", "usage-1"}
+
+
+def test_blockquote_atx_headings_share_document_slug_counts() -> None:
+    md = """## Usage
+> #### custom_dir
+   > # [Usage](guide.md)
+ > >### Usage
+# Usage
+>     ## Indented code
+>\t  ## Also indented code
+>\t# After a tab
+    > # Not a blockquote
+\\> ## Escaped marker
+"""
+    assert extract_anchors(md) == {
+        "custom_dir",
+        "after-a-tab",
+        "usage",
+        "usage-1",
+        "usage-2",
+        "usage-3",
+    }
+
+
+def test_quoted_fences_do_not_hide_real_headings_or_emit_sample_anchors() -> None:
+    md = """```md
+> # Top-level fence sample
+> ```
+> # Still in a top-level fence
+```
+> > ~~~md
+> > # Nested fence sample
+> > > ~~~
+> > # Still in the nested fence
+> ## Shallower heading
+> ```md
+> # Quoted fence sample
+> ```
+> # Quoted heading
+>     ~~~
+> # After an indented code sample
+> ~~~
+> # Unclosed quote fence sample
+# Outside
+"""
+    assert extract_anchors(md) == {
+        "shallower-heading",
+        "quoted-heading",
+        "after-an-indented-code-sample",
+        "outside",
+    }
 
 
 def test_extract_links_skips_code_blocks_and_mailto() -> None:
@@ -100,6 +258,60 @@ def test_extract_links_handles_titles_line_edges_and_crlf() -> None:
         ("./second.md", 1),
         ("./third.md", 2),
     ]
+
+
+def test_inline_links_keep_balanced_labels_and_separate_the_title() -> None:
+    md = (
+        "[@dependabot[bot]](bot.md) [a [b [c]]](<my file.md> 'Title')\n"
+        "![alt](img(1).png (preview)) [x](foo.md 'a title') [y](bar.md (Title))\n"
+        r"[z](<https://example.com/a> 'it\'s here') [w](ok.md (escaped \) here))"
+    )
+    links = extract_links(Path("README.md"), md)
+    assert [link.target for link in links] == [
+        "bot.md",
+        "my file.md",
+        "img(1).png",
+        "foo.md",
+        "bar.md",
+        "https://example.com/a",
+        "ok.md",
+    ]
+
+
+def test_multiline_labels_keep_line_numbers_and_following_links() -> None:
+    md = "[start](a.md) [see [the]\r\nfull\r\nguide](<docs v2.md> 'title') [end](b.md)\n"
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.line_number) for link in links] == [
+        ("a.md", 1),
+        ("docs v2.md", 1),
+        ("b.md", 3),
+    ]
+
+
+@pytest.mark.parametrize(
+    "boundary", ["", "## Heading", "- next item", "---", "[ref]: target.md", "~~~\ncode\n~~~"]
+)
+def test_labels_do_not_span_blocks(boundary: str) -> None:
+    md = f"[start\n{boundary}\nend](no.md) [yes](yes.md)"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["yes.md"]
+
+
+def test_nested_label_exclusions() -> None:
+    md = (
+        r"\[literal [brackets]](no.md) [outer [inner](yes.md)](no.md)"
+        "\n"
+        "[title](no.md 'unfinished) [another](no.md (unfinished)\n"
+        "[ref][label]\n[label]: ref.md"
+    )
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["yes.md", "ref.md"]
+
+
+def test_wrapped_code_quoted_blocks_and_titles_do_not_create_links() -> None:
+    md = (
+        "`[example\ncode](no.md)` [real\nlink](yes.md 'see [ref]')\n"
+        "[separate\n> paragraph](no.md)\n\n[ref]: other.md"
+    )
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["yes.md"]
 
 
 def test_ignore_email_non_links_and_autolinks_in_code() -> None:
@@ -292,8 +504,70 @@ def test_extract_links_decodes_html_entities_in_targets() -> None:
     ]
 
 
+def test_frontmatter_has_no_links_or_anchors() -> None:
+    text = (
+        "---\n"
+        "# a YAML comment\n"
+        "image: ![cover](cover.png)\n"
+        "title: Getting started\n"
+        "---\n"
+        "# Install\n"
+        "\n"
+        "See [the guide](guide.md).\n"
+        "\n"
+        "---\n"
+        "\n"
+        "Next steps\n"
+        "---\n"
+    )
+    assert extract_anchors(text) == {"install", "next-steps"}
+    links = extract_links(Path("doc.md"), text)
+    assert [(link.line_number, link.target) for link in links] == [(8, "guide.md")]
+
+
+def test_frontmatter_can_end_with_dots_and_start_with_a_byte_order_mark() -> None:
+    text = "\ufeff---\ntitle: Home\n...\n# Home\n"
+    assert extract_anchors(text) == {"home"}
+
+
+def test_text_between_thematic_breaks_is_not_frontmatter() -> None:
+    # A blank line after the first --- makes it a break, as in Pandoc.
+    text = "---\n\n# Title\n\n[a](a.md)\n\n---\n"
+    assert extract_anchors(text) == {"title"}
+    assert [link.target for link in extract_links(Path("doc.md"), text)] == ["a.md"]
+
+
+def test_frontmatter_must_be_closed_and_come_first() -> None:
+    unclosed = "---\n[a](a.md)\n# Title\n"
+    assert extract_anchors(unclosed) == {"title"}
+    assert [link.target for link in extract_links(Path("doc.md"), unclosed)] == ["a.md"]
+
+    later = "Intro\n\n---\n[a](a.md)\n\n---\n"
+    assert [link.target for link in extract_links(Path("doc.md"), later)] == ["a.md"]
+
+
 def test_setext_inside_fence_ignored():
     assert extract_anchors("```\nHeading\n=======\n```\n") == set()
+
+
+def test_extract_links_decodes_escaped_destination_characters() -> None:
+    md = r"[file](file\(1\).md) [space](my\ file.md) [close](a\)b.md) [glob](docs/\*.md)"
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.raw_target) for link in links] == [
+        ("file(1).md", r"file\(1\).md"),
+        ("my file.md", r"my\ file.md"),
+        ("a)b.md", r"a\)b.md"),
+        ("docs/*.md", r"docs/\*.md"),
+    ]
+
+
+def test_extract_links_keeps_unescaped_destinations_unchanged() -> None:
+    md = "[plain](docs/guide.md) [win](docs\\guide.md)"
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.raw_target) for link in links] == [
+        ("docs/guide.md", None),
+        ("docs\\guide.md", None),
+    ]
 
 
 def test_extract_links_skips_single_and_multiline_html_comments() -> None:
@@ -331,3 +605,71 @@ def test_html_anchors_ignore_lookalikes_and_examples() -> None:
 ```
 <h2 id="real">Heading</h2>"""
     assert extract_anchors(md) == {"real"}
+
+
+def test_extract_links_skips_indented_code_blocks() -> None:
+    md = "    [code](missing.md)\n\t[tab](missing.md)\n\n[real](target.md)"
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.line_number) for link in links] == [("target.md", 4)]
+
+
+def test_extract_links_keeps_indented_paragraph_and_list_links() -> None:
+    md = (
+        "A paragraph\n    [continuation](paragraph.md)\n\n"
+        "- list item\n    [continuation](list.md)\n\n"
+        "    [same list](list2.md)\n\n"
+        "      [nested code](missing.md)\n\n"
+        "[outside](outside.md)"
+    )
+    assert [link.target for link in extract_links(Path("README.md"), md)] == [
+        "paragraph.md",
+        "list.md",
+        "list2.md",
+        "outside.md",
+    ]
+
+
+def test_extract_links_respects_escaped_brackets() -> None:
+    md = r"\[literal](missing.md) [a\]b](target.md) \\[real](even.md)"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == [
+        "target.md",
+        "even.md",
+    ]
+
+
+def test_extract_links_skips_escaped_reference_uses() -> None:
+    md = "[ref]: valid.md\n\n" + r"\[ref] [ref]"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["valid.md"]
+
+
+def _links_and_anchors(*lines: str) -> tuple[list[tuple[int, str]], set[str]]:
+    text = "\n".join(lines)
+    links = extract_links(Path("doc.md"), text)
+    return [(link.line_number, link.target) for link in links], extract_anchors(text)
+
+
+HIDDEN = ["[hidden](hidden.md)", "# Hidden", "<!-- not a comment"]
+
+
+@pytest.mark.parametrize(
+    "fenced",
+    [
+        ["````markdown", "```", *HIDDEN, "````"],
+        ["~~~", "```", *HIDDEN, "~~~"],
+        ["```", "~~~", *HIDDEN, "```"],
+        ["```", "```python", *HIDDEN, "```"],
+        ["```", *HIDDEN, "`````"],
+        ["   ```", *HIDDEN, "  ```  "],
+    ],
+    ids=["shorter", "other character", "other character 2", "info string", "longer", "indented"],
+)
+def test_only_a_matching_line_closes_a_fence(fenced: list[str]) -> None:
+    links, anchors = _links_and_anchors(*fenced, "[seen](seen.md)", "# Seen")
+    assert links == [(len(fenced) + 1, "seen.md")]
+    assert anchors == {"seen"}
+
+
+def test_inline_code_with_three_backticks_does_not_open_a_fence() -> None:
+    links, anchors = _links_and_anchors("```code``` and [a link](a.md)", "# Title")
+    assert links == [(1, "a.md")]
+    assert anchors == {"title"}

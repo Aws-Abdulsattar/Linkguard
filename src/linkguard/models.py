@@ -10,6 +10,7 @@ class LinkStatus(StrEnum):
 
     OK = "ok"
     REDIRECT = "redirect"
+    REVIEW = "review"
     BROKEN = "broken"
     SKIPPED = "skipped"
 
@@ -23,6 +24,7 @@ class LinkRef:
     target: str
     is_external: bool
     raw_target: str | None = None
+    target_line: int | None = None  # when a multiline label starts on an earlier line
 
 
 @dataclass(frozen=True)
@@ -34,3 +36,4 @@ class CheckResult:
     status_code: int | None = None
     final_url: str | None = None
     message: str = ""
+    permanent_redirect_code: int | None = None
