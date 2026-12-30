@@ -44,6 +44,11 @@ def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
         (docs / folder).mkdir()
     for index in ("with-readme/index.md", "with-page/index.md"):
         (docs / index).write_text("# Index\n", encoding="utf-8")
+    # ".md" makes this name too long for a file.
+    long_folder = "a" * 253
+    for folder in ("api/readme-assets", long_folder):
+        (docs / folder).mkdir()
+    (docs / long_folder / "index.md").write_text("# API\n", encoding="utf-8")
     for page in ("with-readme/Readme.md", "with-page.md"):
         (docs / page).write_text("# Setup\n", encoding="utf-8")
     (docs / "drafts.md").mkdir()
@@ -69,6 +74,7 @@ def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
         "api#api",
         "api/#api",
         "/docs/api/#api",
+        f"{long_folder}#api",
         # Another page can stand for these folders, so their anchors are not checked.
         "with-readme#setup",
         "with-page#setup",
@@ -80,6 +86,7 @@ def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
         "routing.HTML#missing": "Missing heading anchor #missing in routing.md",
         "api#missing": "Missing heading anchor #missing in index.md",
         "api/#missing": "Missing heading anchor #missing in index.md",
+        f"{long_folder}#missing": "Missing heading anchor #missing in index.md",
         "./nope": f"Target does not exist: {docs / 'nope'}",
         "nope.html": f"Target does not exist: {docs / 'nope.html'}",
         "routing.htm": f"Target does not exist: {docs / 'routing.htm'}",

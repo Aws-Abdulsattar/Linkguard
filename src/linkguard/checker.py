@@ -120,10 +120,14 @@ def _markdown_source(route: Path) -> Path | None:
 def _folder_index(folder: Path) -> Path | None:
     """Find the ``index.md`` whose headings an anchor on a link to a folder means."""
     index = folder / "index.md"
-    if not index.is_file() or Path(f"{folder}.md").is_file():
+    # Path.is_file() raises before Python 3.14 when ".md" makes the name too long.
+    if not index.is_file() or os.path.isfile(f"{folder}.md"):
         return None
     # GitHub shows the README for a folder.
-    has_readme = any(entry.name.lower().startswith("readme") for entry in folder.iterdir())
+    has_readme = any(
+        entry.name.lower().partition(".")[0] == "readme" and entry.is_file()
+        for entry in folder.iterdir()
+    )
     return None if has_readme else index
 
 
