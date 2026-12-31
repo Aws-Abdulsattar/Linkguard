@@ -132,7 +132,31 @@ def _innermost_container(line: str, list_indents: list[int]) -> int:
     return list_indents[-1] if list_indents else 0
 
 
-def _open_list_items(line: str, container: int, list_indents: list[int]) -> int:
+def _item_content(line: str, marker: re.Match[str]) -> int:
+    """Return the content indentation of the list item that a marker opens."""
+    text = marker.start() + len(marker[0].rstrip())
+    empty = not line[marker.end() :].strip()
+    # More than four spaces are one space and indented code.
+    return text + 1 if empty or marker.end() - text > 4 else marker.end()
+
+
+def _interrupts_paragraph(line: str, marker: re.Match[str]) -> bool:
+    """Empty items and ordered lists starting other than 1 cannot interrupt a paragraph."""
+    token = marker[0].strip()
+    return bool(line[marker.end() :].strip()) and (token in "-+*" or int(token[:-1]) == 1)
+
+
+def _continues_paragraph(content: str, paragraph: bool) -> bool:
+    """Return whether a line is paragraph text, given whether the line above it is."""
+    return (paragraph or _indent(content) < 4) and not (
+        _HEADING_RE.match(content)
+        or _THEMATIC_BREAK_RE.match(content)
+        or _SETEXT_RE.match(content)
+        or _REFERENCE_DEF_RE.match(content)
+    )
+
+
+def _open_list_items(line: str, container: int, list_indents: list[int], paragraph: bool) -> int:
     """Add the list items that a line opens, and return the indentation of its content."""
     breaks = _thematic_suffix_range(line) or (0, -1)
     while (
@@ -140,10 +164,52 @@ def _open_list_items(line: str, container: int, list_indents: list[int]) -> int:
         and marker[0].endswith(" ")
         and len(marker[1]) < 4
         and not breaks[0] <= container + len(marker[1]) <= breaks[1]
+        and (not paragraph or _interrupts_paragraph(line, marker))
     ):
-        container = marker.end()
+        container = _item_content(line, marker)
         list_indents.append(container)
+        paragraph = False
     return container
+
+
+class _ListItems:
+    """Follow the open list items line by line, with the paragraph that a line may continue."""
+
+    def __init__(self) -> None:
+        self._indents: list[int] = []
+        # The paragraph is in a quote or in a list item that was left. Any list item can follow it.
+        self._inner_paragraph = False
+        self.paragraph = False
+
+    @property
+    def content(self) -> int:
+        """Return the content indentation of the innermost open item."""
+        return self._indents[-1] if self._indents else 0
+
+    def leave(self, line: str) -> int:
+        """Close the items that a line is outside of, and return the content indentation left."""
+        count = len(self._indents)
+        container = _innermost_container(line, self._indents)
+        self._inner_paragraph = self.paragraph and (
+            self._inner_paragraph or len(self._indents) < count
+        )
+        return container
+
+    def enter(self, line: str) -> int:
+        """Open the items whose markers are on a line, and return its content indentation."""
+        outer = self.content
+        interrupts = self.paragraph and not self._inner_paragraph
+        container = _open_list_items(line, outer, self._indents, interrupts)
+        if container > outer:
+            self.paragraph = self._inner_paragraph = False
+        return container
+
+    def read(self, content: str) -> None:
+        """Note whether the paragraph starts, goes on or ends with the content of a line."""
+        self.paragraph = bool(content.strip()) and _continues_paragraph(content, self.paragraph)
+        self._inner_paragraph = self.paragraph and (
+            self._inner_paragraph or _QUOTE_MARKER_RE.match(content) is not None
+        )
 
 
 class _FenceTracker:
@@ -426,23 +492,23 @@ def _anchor_lines(
                     or not thematic_range[0] <= container + len(marker[1]) <= thematic_range[1]
                 )
             ):
-                token = marker[0].strip()
-                empty = marker.end() >= text_end
-                # Empty items and ordered lists starting other than 1 cannot
-                # interrupt a paragraph, unless a list item was just exited.
+                # Leaving a list item has ended its paragraph.
                 if (
-                    (empty or (token[0].isdigit() and int(token[:-1]) != 1))
-                    and depth in paragraphs
+                    depth in paragraphs
                     and not exited
+                    and not _interrupts_paragraph(relative, marker)
                 ):
                     break
-                container = container + len(marker[1]) + len(token) + 1 if empty else marker.end()
+                container = _item_content(relative, marker)
                 indents.append(container)
-                if empty:
+                if marker.end() >= text_end:
                     empty_items[depth] = container
                 paragraphs.discard(depth)
                 reference_only.discard(depth)
         container = indents[-1] if indents else 0
+        if len(indents) > outer and _indent(relative[container:]) >= 4:
+            yield "", ""
+            continue
         if len(indents) > outer and fence.covers(relative[container:]):
             directive = _MYST_DIRECTIVE_RE.match(relative[container:])
             directive_indent = container
@@ -590,20 +656,23 @@ def _strip_html_comments(markdown_text: str) -> str:
     out_lines: list[str] = []
     fence = _FenceTracker()
     in_comment = False
-    list_indents: list[int] = []
+    items = _ListItems()
 
     for line in markdown_text.splitlines():
-        if fence.left_by(line, list_indents[-1] if list_indents else 0):
+        if fence.left_by(line, items.content):
             fence = _FenceTracker()
+        container = items.content
         if not in_comment:
-            container = 0
             content = line
+            code = False
             if not fence.is_open and line.strip():
                 expanded = line.expandtabs(4)
-                container = _innermost_container(line, list_indents)
-                container = _open_list_items(expanded, container, list_indents)
+                outer = items.leave(line)
+                container = items.enter(expanded)
                 content = " " * container + expanded[container:]
-            if fence.covers(content, container):
+                code = container > outer and _indent(expanded[container:]) >= 4
+            if not code and fence.covers(content, container):
+                items.read("")
                 out_lines.append(line)
                 continue
 
@@ -631,6 +700,7 @@ def _strip_html_comments(markdown_text: str) -> str:
                     i += 1
 
         out_lines.append("".join(result))
+        items.read(out_lines[-1].expandtabs(4)[container:])
 
     return "\n".join(out_lines)
 
@@ -686,39 +756,28 @@ def _link_content_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
     measured from the item's content indentation rather than the document.
     """
     fence = _FenceTracker()
-    paragraph = False
-    list_indents: list[int] = []
+    items = _ListItems()
     for number, line in enumerate(lines, start=1):
-        if fence.is_open and not fence.left_by(line, list_indents[-1] if list_indents else 0):
+        if fence.is_open and not fence.left_by(line, items.content):
             fence.covers(line)
             continue
         if fence.is_open:
             fence = _FenceTracker()
         if not line.strip():
-            paragraph = False
+            items.read("")
             continue
         expanded = line.expandtabs(4)
-        indent = len(expanded) - len(expanded.lstrip(" "))
-        container = _innermost_container(line, list_indents)
-        relative = expanded[container:]
-        if indent - container >= 4 and not paragraph:
+        container = items.leave(line)
+        if _indent(line) - container >= 4 and not items.paragraph:
             continue
-        if fence.covers(relative):
-            paragraph = False
+        if fence.covers(expanded[container:]):
+            items.read("")
             continue
-        item = _open_list_items(expanded, container, list_indents)
-        if item > container:
-            if fence.covers(expanded[item:]):
-                paragraph = False
-                continue
-            paragraph = bool(expanded[item:].strip())
-        else:
-            paragraph = not (
-                _HEADING_RE.match(relative)
-                or _THEMATIC_BREAK_RE.match(relative)
-                or _SETEXT_RE.match(relative)
-                or _REFERENCE_DEF_RE.match(relative)
-            )
+        item = items.enter(expanded)
+        content = expanded[item:]
+        if item > container and (_indent(content) >= 4 or fence.covers(content)):
+            continue
+        items.read(content)
         yield number, line
 
 

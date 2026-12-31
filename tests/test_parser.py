@@ -775,6 +775,27 @@ def test_a_fence_in_a_list_item_ends_there(fenced: list[str]) -> None:
     assert anchors == {"seen"}
 
 
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["-     ~~~", "    [seen](seen.md)"],
+        ["-     ~~~", "", "  [seen](seen.md)"],
+        ["paragraph", "2. ~~~", "   [seen](seen.md)"],
+        ["- paragraph", "  2. ~~~", "     [seen](seen.md)"],
+    ],
+    ids=["indented code", "indented code and a blank line", "paragraph", "paragraph in a list"],
+)
+def test_a_line_that_opens_no_list_fence_hides_nothing(lines: list[str]) -> None:
+    links, anchors = _links_and_anchors(*lines, "", "[after](after.md)", "", "# Seen")
+    assert links == [(len(lines), "seen.md"), (len(lines) + 2, "after.md")]
+    assert anchors == {"seen"}
+
+
+def test_a_number_that_continues_a_paragraph_does_not_keep_a_comment() -> None:
+    lines = ("paragraph", "2. ~~~", "   <!-- [hidden](hidden.md) -->", "", "[seen](seen.md)")
+    assert _links_and_anchors(*lines)[0] == [(5, "seen.md")]
+
+
 def test_a_directive_on_the_line_of_a_list_marker_has_its_anchors() -> None:
     lines = ("- ```{note}", "  :name: named", "  (label)=", "  ```", "", "# Seen")
     assert _links_and_anchors(*lines)[1] == {"named", "label", "seen"}
