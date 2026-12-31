@@ -159,7 +159,6 @@ def _open_list_items(line: str, container: int, list_indents: list[int], paragra
     breaks = _thematic_suffix_range(line) or (0, -1)
     while (
         (marker := _ANCHOR_LIST_MARKER_RE.match(line, container))
-        and marker[0].endswith(" ")
         and len(marker[1]) < 4
         and not breaks[0] <= container + len(marker[1]) <= breaks[1]
         and (not paragraph or _interrupts_paragraph(line, marker))
@@ -699,7 +698,8 @@ def _strip_html_comments(markdown_text: str) -> str:
                 out_lines.append(line)
                 continue
 
-        result: list[str] = []
+        # Behind the end of a comment, the line stays as far in its list item as it was.
+        result = [" " * min(_indent(line), container)] if in_comment else []
         i = 0
         n = len(line)
         while i < n:

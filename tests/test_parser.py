@@ -765,6 +765,7 @@ def test_only_a_matching_line_closes_a_fence(fenced: list[str]) -> None:
         ["1. - ```", *(f"     {line}" for line in HIDDEN), "     ```"],
         ["- ```", *(f"  {line}" for line in HIDDEN)],
         ["- text", "  ```", *(f"  {line}" for line in HIDDEN)],
+        ["-", "   ```", *(f"   {line}" for line in HIDDEN)],
         ["- ```{code-block} md", *(f"  {line}" for line in HIDDEN), "  ```"],
         ["- ~~~", "      ~~~", *(f"  {line}" for line in HIDDEN), "  ~~~"],
         ["- text", "", "  ~~~", "      ~~~", *(f"  {line}" for line in HIDDEN), "  ~~~"],
@@ -775,6 +776,7 @@ def test_only_a_matching_line_closes_a_fence(fenced: list[str]) -> None:
         "nested",
         "unclosed",
         "unclosed below text",
+        "unclosed below a bare marker",
         "directive",
         "indented end",
         "indented end below text",
@@ -796,6 +798,9 @@ def test_a_fence_in_a_list_item_ends_there(fenced: list[str]) -> None:
         ["- text", "lazy", "  1. ~~~", "    [seen](seen.md)"],
         ["1. text", "lazy", "", "    [seen](seen.md)"],
         ["1. <!-- comment -->", "", "    [seen](seen.md)"],
+        ["- <!--", "  -->", "", "    [seen](seen.md)"],
+        ["- <!--", "  comment", "  --> text", "", "    [seen](seen.md)"],
+        ["-", "    [seen](seen.md)"],
     ],
     ids=[
         "indented code",
@@ -805,6 +810,9 @@ def test_a_fence_in_a_list_item_ends_there(fenced: list[str]) -> None:
         "lazy line",
         "lazy line and a blank line",
         "comment",
+        "comment on two lines",
+        "comment on three lines",
+        "bare marker",
     ],
 )
 def test_a_line_that_opens_no_list_fence_hides_nothing(lines: list[str]) -> None:
@@ -818,6 +826,11 @@ def test_a_blank_line_ends_an_empty_list_item() -> None:
     links, anchors = _links_and_anchors(*fenced, "", "[seen](seen.md)", "# Seen")
     assert links == [(8, "seen.md")]
     assert anchors == {"seen"}
+
+
+def test_a_dash_below_a_line_of_text_opens_no_list_item() -> None:
+    links, anchors = _links_and_anchors("Title", "-", "    [code](code.md)")
+    assert (links, anchors) == ([], {"title"})
 
 
 def test_a_number_that_continues_a_paragraph_does_not_keep_a_comment() -> None:
