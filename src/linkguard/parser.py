@@ -578,10 +578,17 @@ def _strip_html_comments(markdown_text: str) -> str:
             container = 0
             if not fence.is_open and line.strip():
                 container = _innermost_container(line, list_indents)
-                relative = line.expandtabs(4)[container:]
-                marker = _LIST_MARKER_RE.match(relative)
-                if marker and len(marker[1]) < 4 and not _THEMATIC_BREAK_RE.match(relative):
-                    list_indents.append(container + marker.end())
+                expanded = line.expandtabs(4)
+                breaks = _thematic_suffix_range(expanded) or (0, -1)
+                item = container
+                while (
+                    (marker := _ANCHOR_LIST_MARKER_RE.match(expanded, item))
+                    and marker[0].endswith(" ")
+                    and len(marker[1]) < 4
+                    and not breaks[0] <= item + len(marker[1]) <= breaks[1]
+                ):
+                    item = marker.end()
+                    list_indents.append(item)
             if fence.covers(line, container):
                 out_lines.append(line)
                 continue

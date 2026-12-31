@@ -1043,6 +1043,12 @@ def test_links_in_a_colon_fenced_code_directive_are_code() -> None:
     # In a list item its indentation counts from the item, however deep the item is.
     markdown = "10. item\n\n    :::{code-block} md\n    <!--\n    :::\n\n[d](d.md)\n"
     assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["d.md"]
+    # The innermost of several items on one line counts.
+    markdown = (
+        "- - item\n\n    :::{code-block} md\n    text\n\n"
+        "  <!--\n  :::\n  [e](e.md)\n  -->\n\n[f](f.md)\n"
+    )
+    assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["f.md"]
 
 
 @pytest.mark.parametrize(
