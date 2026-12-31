@@ -1461,6 +1461,60 @@ Text {count} [x](./expression.md) `{` [x](./code.md) \\{ [x](./escaped.md) } {"}
     assert extract_anchors(text) == {"title", "my-id", "two"}
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        "{ /}/.test('[x](./code.md)') }",
+        "{ x.replace(/[}/]\\}/g, '[x](./code.md)') }",
+        "{ x => /}/.test('[x](./code.md)') }",
+        "{ <a href='https://x.y'>/{a}/ [x](./code.md)</a> }",
+        "> ~~~js\n> {\n> ~~~\n",
+        "- > ~~~js\n  > {\n  > ~~~\n",
+        "> > ```js\n> > {\n",
+        '<Card title="[x](./code.md)" />',
+        "<Card\n  title='{ [x](./code.md)\n  [x][ref]'\n/>\n\n[ref]: ./code.md\n",
+    ],
+)
+def test_mdx_code_and_attributes_hide_no_link_and_hold_none(code: str) -> None:
+    page = f"{code}\n\n[x](./after.md) }}\n"
+    links = extract_links(Path("page.mdx"), without_mdx_code(page))
+    assert [(link.target, link.line_number) for link in links] == [
+        ("./after.md", page[: page.index("./after")].count("\n") + 1)
+    ]
+
+
+def test_mdx_links_in_attributes_are_read() -> None:
+    page = (
+        '<b\n/> <a href="./[slug].md">a</a> <img alt="[x](./no.md)" src=\'./a.png\' />'
+        ' c="[x](./b.md)"\n'
+    )
+    links = extract_links(Path("page.mdx"), without_mdx_code(page))
+    assert [link.target for link in links] == ["./[slug].md", "./a.png", "./b.md"]
+
+
+def test_mdx_comment_is_an_id_only_in_a_heading() -> None:
+    page = """{/* #note */}
+Text {/* #text */} {#attribute}
+
+- # In a list {/* #list */}
+
+> ## In a quote {#quote}
+
+Underlined {/* #under */}
+---
+
+{
+/* #lines */
+}
+
+[x](./after.md)
+"""
+    text = without_mdx_code(page)
+    assert extract_anchors(text) >= {"list", "quote", "under"}
+    assert not extract_anchors(text) & {"note", "text", "attribute", "lines"}
+    assert [link.line_number for link in extract_links(Path("page.mdx"), text)] == [15]
+
+
 def test_unfinished_mdx_takes_linear_time() -> None:
     start = time.perf_counter()
     for text in (
@@ -1472,10 +1526,14 @@ def test_unfinished_mdx_takes_linear_time() -> None:
         "{x\n" * 20_000,
         "`a\n\n" * 20_000,
         '="' * 50_000,
-        "a {b} `c` " * 10_000,
+        "a {b} `c` " * 300_000,
+        "# {#a} " * 20_000,
+        "<a =\"'" * 20_000,
+        "{=/[" * 2_000,
+        "{" + "=/[" * 20_000,
     ):
         without_mdx_code(text)
-    assert time.perf_counter() - start < 5
+    assert time.perf_counter() - start < 10
 
 
 @pytest.mark.parametrize(

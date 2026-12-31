@@ -100,19 +100,24 @@ _SNIPPET_RE = re.compile(
 _SNIPPET_SECTION_RE = re.compile(r"[a-zA-Z][-_0-9a-zA-Z]*")
 
 # MDX: an import or export at the start of a line, and what a brace inside JavaScript can't open
-# or close: a comment or a string. An apostrophe in the text of a tag has no partner on its line.
+# or close: a comment, a string or a regular expression, which follows an operator where a division
+# can't. An apostrophe in the text of a tag has no partner on its line. The limits keep a slash or
+# bracket without a partner from reading the rest of a long line again each.
 _MDX_ESM_RE = re.compile(r"(?:import|export)\b(?=[ \t{*\"'])")
 _MDX_HEADING_RE = re.compile(r"[ \t]{4,}#{1,6}[ \t]")
 _MDX_HEADING_ID_RE = re.compile(
-    r"\{\s*(?:/\*\s*#([A-Za-z0-9_.:-]+)\s*\*/|#([A-Za-z0-9_.:-]+))\s*\}"
+    r"\{[ \t]*(?:/\*[ \t]*#([A-Za-z0-9_.:-]+)[ \t]*\*/|#([A-Za-z0-9_.:-]+))[ \t]*\}"
 )
 _JAVASCRIPT_RE = re.compile(
     r"""/\*(?:(?!\*/).)*+(?:\*/)?|(?<!:)//[^\n]*|"(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|`(?:\\.|[^`\\])*+`"""
+    r"""|(?:(?<=[({\[,;=:!&|?])|(?<=[({\[,;=:!&|?] )|(?<==>)|(?<==> )|(?<=\breturn ))"""
+    r"""/(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}+\]|[^/\\\[\n]){1,200}+/"""
     r"""|(?P<open>[{(\[])|(?P<close>[})\]])|(?P<blank>\n(?=[ \t]*(?:\n|\Z)))""",
     re.DOTALL,
 )
-# What starts a code span or an expression, and an escape or an attribute, where a brace is text.
-_MDX_TOKEN_RE = re.compile(r"""\\.|=(?:"[^"\n]*"|'[^'\n]*')|`++|\{""")
+# What starts a code span, an expression or a tag, and an escape or an attribute, where a brace is
+# text.
+_MDX_TOKEN_RE = re.compile(r"""\\.|=["']|`++|\{|<(?=[a-zA-Z])|>""")
 _BLANK_LINE_RE = re.compile(r"^[ \t]*(?:\n|\Z)", re.MULTILINE)
 # A page with a brace that never closes doesn't compile. The limit keeps thousands of them from
 # reading the rest of the page again each.
@@ -437,11 +442,15 @@ def without_mdx_code(markdown_text: str) -> str:
     text = "\n".join(_blank_frontmatter(markdown_text).splitlines())
     fence = _FenceTracker()
     items = _ListItems()
+    quote = _QuoteInItem()
     result: list[str] = []
-    position = paragraph_end = unclosed = extra = margin = 0
+    position = line_end = paragraph_end = unclosed = extra = margin = 0
     after_blank = True
+    in_heading = in_tag = False
     while position < len(text):
-        line_end = text.find("\n", position) + 1 or len(text)
+        if position >= line_end:
+            line_end = text.find("\n", position) + 1 or len(text)
+            in_heading = False
         if position == 0 or text[position - 1] == "\n":
             line = text[position:line_end]
             if fence.left_by(line, items.content):
@@ -490,12 +499,21 @@ def without_mdx_code(markdown_text: str) -> str:
                 continue
             if content.strip() and not items.lazy:
                 items.read(content[container:])
+            unquoted = quote.text(content[container:])
+            if content.strip() and not unquoted.strip():
+                # Code in a fence of the quote, or an empty line of it.
+                result.append(line)
+                position = line_end
+                continue
+            next_line = text[line_end : text.find("\n", line_end) + 1 or len(text)]
+            in_heading = bool(_HEADING_RE.match(unquoted) or _SETEXT_RE.match(next_line))
             start = len(line) - len(line.lstrip(" \t"))
             result.append(line[:start])
             position = line_end - len(line) + start
         if position >= paragraph_end:
             blank = _BLANK_LINE_RE.search(text, position)
             paragraph_end = blank.start() if blank else len(text)
+            in_tag = False
         token = _MDX_TOKEN_RE.search(text, position, line_end)
         start = token.start() if token else line_end
         result.append(text[position:start])
@@ -507,7 +525,17 @@ def without_mdx_code(markdown_text: str) -> str:
         if token[0].startswith("`") and (code := _INLINE_CODE_RE.match(text, start, paragraph_end)):
             end = code.end()
             kept = code[0]
-        elif heading_id := _MDX_HEADING_ID_RE.match(text, start):
+        elif token[0] in "<>":
+            in_tag = token[0] == "<"
+        elif token[0].startswith("=") and in_tag:
+            close = text.find(token[0][1], end, paragraph_end) + 1
+            if close:
+                end = close
+                kept = text[start:end]
+                if not text.endswith(("href", "src"), 0, start):
+                    # The text of an attribute is no Markdown.
+                    kept = kept.replace("[", "&#91;")
+        elif in_heading and (heading_id := _MDX_HEADING_ID_RE.match(text, start)):
             end = heading_id.end()
             kept = f"{{#{heading_id[1] or heading_id[2]}}}"
         elif token[0] == "{":
