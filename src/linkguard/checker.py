@@ -151,6 +151,14 @@ def _repository_root(folder: Path) -> Path | None:
     return next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None)
 
 
+def _outside_repository(link: LinkRef, raw_path: str) -> CheckResult:
+    return CheckResult(
+        link=link,
+        status=LinkStatus.REVIEW,
+        message=f"Target is outside the repository and was not checked: {raw_path}",
+    )
+
+
 def _check_outside_repository(
     link: LinkRef, raw_path: str, root: Path, *, on_github: bool = True
 ) -> CheckResult | None:
@@ -176,11 +184,7 @@ def _check_outside_repository(
         )
     # Without a .git, the scanned folder may be a part of the repository.
     if levels_above and repository:
-        return CheckResult(
-            link=link,
-            status=LinkStatus.REVIEW,
-            message=f"Target is outside the repository and was not checked: {raw_path}",
-        )
+        return _outside_repository(link, raw_path)
     return None
 
 
@@ -312,7 +316,13 @@ def _check_mdbook_include(link: LinkRef, root: Path) -> CheckResult:
 
 def _check_snippet(link: LinkRef, folders: list[Path], config: Path | None) -> CheckResult:
     """Verify a MkDocs snippet, whose path is relative to where MkDocs runs or to base_path."""
-    found = [folder for folder in folders if os.path.isfile(folder / link.target)]
+    repository = _repository_root(folders[0])
+    inside = [
+        folder
+        for folder in folders
+        if not repository or Path(os.path.abspath(folder / link.target)).is_relative_to(repository)
+    ]
+    found = [folder for folder in inside if os.path.isfile(folder / link.target)]
     # MkDocs runs beside its configuration or above it, and looks only there without a base_path.
     if found and (config is None or config.parent.is_relative_to(found[-1])):
         return CheckResult(link=link, status=LinkStatus.OK)
@@ -333,6 +343,8 @@ def _check_snippet(link: LinkRef, folders: list[Path], config: Path | None) -> C
             status=LinkStatus.REVIEW,
             message=f"Snippet was not found, but {config.name} sets base_path; review it manually",
         )
+    if len(inside) < len(folders):
+        return _outside_repository(link, link.target)
     return CheckResult(
         link=link,
         status=LinkStatus.BROKEN,

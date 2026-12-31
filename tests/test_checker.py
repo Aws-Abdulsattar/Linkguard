@@ -601,6 +601,21 @@ def test_snippets_are_found_beside_the_page_or_above_it(tmp_path: Path) -> None:
         assert _check(root) == {**found, "gone.md": LinkStatus.BROKEN}
 
 
+def test_a_snippet_outside_the_repository_is_not_checked(tmp_path: Path) -> None:
+    repository = tmp_path / "repository"
+    (repository / "docs").mkdir(parents=True)
+    (repository / ".git").mkdir()
+    (tmp_path / "outside.txt").touch()
+    (repository / "LICENSE").touch()
+    absolute = (tmp_path / "outside.txt").as_posix()
+    targets = ("../outside.txt", "../gone.txt", absolute, "../LICENSE", "docs/../LICENSE")
+    (repository / "docs/page.md").write_text("".join(f'--8<-- "{t}"\n' for t in targets))
+    assert _check(repository) == {
+        **dict.fromkeys(targets[:3], LinkStatus.REVIEW),
+        **dict.fromkeys(targets[3:], LinkStatus.OK),
+    }
+
+
 def test_mkdocs_yml_says_where_snippets_are(tmp_path: Path) -> None:
     (tmp_path / "site/docs").mkdir(parents=True)
     for name in ("LICENSE", "site/top.md", "site/docs/part.md"):

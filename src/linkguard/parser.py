@@ -97,7 +97,7 @@ _MDBOOK_INCLUDE_RE = re.compile(
 _SNIPPET_RE = re.compile(
     r"""^[ \t]*-+8<-+(?:[ \t]+(?P<quote>["'])(?P<path>(?:(?!(?P=quote)).)+)(?P=quote))?$"""
 )
-_SNIPPET_LINES_RE = re.compile(r"[-0-9:,]*|[a-z][-\w]*", re.IGNORECASE)
+_SNIPPET_SECTION_RE = re.compile(r"[a-zA-Z][-_0-9a-zA-Z]*")
 
 # Any URI scheme (mailto:, vscode:, doi:, ...) or protocol-relative //host
 # destination can never be a repo file, so it is skipped like mailto today.
@@ -884,18 +884,14 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
     return links
 
 
-def _transclusion_lines(markdown_text: str, *, is_page: bool) -> list[str]:
-    """Return the lines that can include a file, with the others blank.
+def _lines_without_code(markdown_text: str) -> list[str]:
+    """Return the lines of a file that no site generator reads, where code only shows the syntax.
 
-    A site generator reads its pages before their Markdown, so there each line can. Elsewhere,
-    a directive in an HTML comment or a code block is off or an example.
+    Code, HTML comments and frontmatter are left out, and every line keeps its number.
     """
-    markdown_text = _blank_frontmatter(markdown_text)
-    if is_page:
-        return markdown_text.splitlines()
-    lines = _strip_html_comments(markdown_text).splitlines()
-    outside_code = {number for number, _ in _link_content_lines(lines)}
-    return [line if number in outside_code else "" for number, line in enumerate(lines, start=1)]
+    lines = _strip_html_comments(_blank_frontmatter(markdown_text)).splitlines()
+    kept = {number: line for number, line, _ in _inline_lines(list(_link_content_lines(lines)))}
+    return [kept.get(number, "") for number in range(1, len(lines) + 1)]
 
 
 def _without_escaped_include(line: str) -> str:
@@ -907,10 +903,12 @@ def _without_escaped_include(line: str) -> str:
 def extract_mdbook_includes(
     file_path: Path, markdown_text: str, *, is_book: bool = False
 ) -> list[LinkRef]:
-    """Extract the files that mdBook includes, in a book also those in code and comments."""
-    lines = _transclusion_lines(markdown_text, is_page=is_book)
-    lines = [_without_escaped_include(line) for line in lines]
-    text = "\n".join(lines if is_book else map(_without_code_spans, lines))
+    """Extract the files that mdBook includes.
+
+    It reads the pages of a book before their Markdown, so there every line counts.
+    """
+    lines = markdown_text.splitlines() if is_book else _lines_without_code(markdown_text)
+    text = "\n".join(map(_without_escaped_include, lines))
     links: list[LinkRef] = []
     number, counted = 1, 0
     for match in _MDBOOK_INCLUDE_RE.finditer(text):
@@ -925,21 +923,31 @@ def extract_mdbook_includes(
 def _snippet_path(written: str) -> str:
     """Return the path of a snippet without its lines or section, or "" if it names no file."""
     path = written.strip()
-    if path.startswith((";", "http://", "https://")) or "{{" in path or "{%" in path:
+    if path.lower().startswith((";", "http://", "https://")) or "{{" in path or "{%" in path:
         return ""
-    name, _, lines = path.partition(":")
-    return name if _SNIPPET_LINES_RE.fullmatch(lines) else path
+    name, colon, section = path.rpartition(":")
+    if colon and _SNIPPET_SECTION_RE.fullmatch(section):
+        return name.strip()
+    # A file name can have a colon too: the lines start at the first one with only numbers after it.
+    name = path.rstrip("-0123456789:,")
+    digits, colon, _ = path[len(name) :].partition(":")
+    return (name + digits).strip() if colon else path
 
 
 def extract_snippets(
     file_path: Path, markdown_text: str, *, is_site: bool = False
 ) -> list[LinkRef]:
     """Extract the snippets that MkDocs includes, in its site also those in code and comments."""
+    written = markdown_text.splitlines()
     links: list[LinkRef] = []
     in_block = False
-    lines = _transclusion_lines(markdown_text, is_page=is_site)
+    if is_site:
+        lines = _blank_frontmatter(markdown_text).splitlines()
+    else:
+        lines = _lines_without_code(markdown_text)
     for number, line in enumerate(lines, start=1):
-        match = _SNIPPET_RE.match(line)
+        # A marker has its line for itself, so code beside it rules it out.
+        match = _SNIPPET_RE.match(line) if line == written[number - 1] else None
         if match and match["path"] is None:
             # Elsewhere a bare marker is a line to cut along. A block can go on to the last line.
             in_block = is_site and not in_block
