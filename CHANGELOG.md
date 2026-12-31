@@ -6,6 +6,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-31
+
+Thank you to the twelve contributors behind this release:
+@haseemajaz, @aditya0015raj, @shi1720, @AryanCodes352,
+@Orange-Kirk, @qiaobochi040726-source, @IamWasee, @GodBoii,
+@aprasad-atlassian, @Nitjsefnie, @FieldHacker, and @sunxiuguo.
+
 ### Added
 
 - Report external `#fragment` links as `[REVIEW]` when the anchor is missing from, or cannot be confirmed in, the destination HTML, instead of calling them broken. Permanent redirects keep their fragment when rewritten with `--fix-redirects`, while the review warning remains visible (#52).
