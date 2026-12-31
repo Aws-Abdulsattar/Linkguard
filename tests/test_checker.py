@@ -36,6 +36,40 @@ def test_internal_links_and_anchors(tmp_path: Path) -> None:
     assert statuses["./nope.md"] == LinkStatus.BROKEN
 
 
+def test_root_relative_links_use_the_nearest_repository_without_widening_scan(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / ".git").mkdir()
+    repo = tmp_path / "nested"
+    docs = repo / "docs"
+    docs.mkdir(parents=True)
+    (repo / ".git").write_text("gitdir: ../worktrees/nested", encoding="utf-8")
+    (repo / "README.md").write_text("# Intro\n[unscanned](missing.md)", encoding="utf-8")
+    page = docs / "page.md"
+    page.write_text(
+        "[root](/README.md#intro) [local](page.md) [missing](/gone.md)", encoding="utf-8"
+    )
+
+    for target in (page, docs):
+        results = run_checks(target, internal_only=True)
+        assert [r.status for r in results] == [LinkStatus.OK, LinkStatus.OK, LinkStatus.BROKEN]
+        assert all(r.link.source_file == page for r in results)
+
+
+def test_root_relative_links_in_a_standalone_file_use_its_directory(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    page.write_text("[root](/page.md)", encoding="utf-8")
+    assert run_checks(page, internal_only=True)[0].status == LinkStatus.OK
+
+
+def test_root_relative_links_in_a_plain_directory_use_the_scan_root(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (tmp_path / "README.md").write_text("# Home", encoding="utf-8")
+    (docs / "page.md").write_text("[root](/README.md)", encoding="utf-8")
+    assert run_checks(tmp_path, internal_only=True)[0].status == LinkStatus.OK
+
+
 def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
     docs = tmp_path / "docs"
     (docs / "api").mkdir(parents=True)

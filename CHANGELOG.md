@@ -23,6 +23,7 @@ Thank you to the twelve contributors behind this release:
 ### Fixed
 
 - End raw HTML anchor-scanning blocks at their enclosing list item, and keep comment markers in multiline quoted attributes literal so later heading anchors remain visible. Respect ordered-list paragraph interruption and clear exited list state before top-level fences and blockquotes, preserve lazy list paragraphs and reference-looking continuation text, and recognize bare list markers and ASCII ordered markers. Keep standalone or lazy Setext-like text in its paragraph when appropriate, and avoid repeated suffix scans in deeply nested list markers (#115).
+- Resolve root-relative links from the nearest Git root when scanning individual files or subdirectories (#97).
 
 - Avoid false missing-anchor reports when a heading and a generated duplicate suffix share an ID (#98).
 - Ignore multi-line HTML comments when collecting heading anchors, so a commented-out code fence no longer hides every later heading (#95).

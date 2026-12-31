@@ -30,6 +30,7 @@ Summary: 12 ok, 1 redirects, 1 broken, 0 reviews, 0 skipped.
 ## Features
 
 - **Markdown autolinks:** Checks HTTP and HTTPS URLs in angle brackets, such as `<https://example.com/docs>`. Email addresses and examples in code spans or fenced blocks are skipped.
+- **Root-relative links:** A path like `/README.md` starts at the nearest directory containing `.git`, even when scanning one file or a subdirectory. Outside a repository it starts at the scanned directory or the file’s parent. This does not expand the set of files scanned.
 - **Internal link & anchor checks:** Verifies relative file paths, images, and GitHub-style `#heading` anchors. Duplicate headings skip suffixes already used by earlier headings, including ones ending in `-1` or `-2`.
   Labels can span lines and contain balanced brackets, as in `[@dependabot[bot]](updates.md)`.
   Angle brackets preserve spaces and parentheses in the target, as in `[Guide](<docs v2(1).md> 'Title')`.
