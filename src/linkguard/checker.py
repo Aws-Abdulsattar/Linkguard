@@ -151,7 +151,9 @@ def _repository_root(folder: Path) -> Path | None:
     return next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None)
 
 
-def _check_outside_repository(link: LinkRef, raw_path: str, root: Path) -> CheckResult | None:
+def _check_outside_repository(
+    link: LinkRef, raw_path: str, root: Path, *, on_github: bool = True
+) -> CheckResult | None:
     """Judge a relative path that leaves the repository, or return None if it stays inside."""
     source_dir = Path(os.path.abspath(link.source_file.parent))
     repository = _repository_root(source_dir)
@@ -168,7 +170,7 @@ def _check_outside_repository(link: LinkRef, raw_path: str, root: Path) -> Check
             parts.append(part)
 
     # GitHub shows a file under /owner/repo/blob/<branch>/, so two levels up is /owner/repo/.
-    if levels_above == 2 and (not parts or parts[0] in _GITHUB_PAGES):
+    if on_github and levels_above == 2 and (not parts or parts[0] in _GITHUB_PAGES):
         return CheckResult(
             link=link, status=LinkStatus.SKIPPED, message="Links to a GitHub page of the repository"
         )
@@ -256,6 +258,26 @@ def _find_config(folders: list[Path], *names: str) -> Path | None:
     return next((f / name for f in folders for name in names if os.path.isfile(f / name)), None)
 
 
+def _yaml_value(key: str, text: str) -> str | None:
+    """Return the first value of a top-level key, if it is a string on the same line."""
+    match = re.search(
+        rf"""^{key}:[ \t]+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'#].*?))[ \t]*(?:[ \t]\#.*)?$""",
+        text,
+        re.MULTILINE,
+    )
+    return next(filter(None, match.groups())) if match else None
+
+
+def _read_config(config: Path) -> str:
+    """Return the text of a configuration file, followed by those that a mkdocs.yml inherits."""
+    texts: dict[Path, str] = {}
+    while config not in texts and os.path.isfile(config):
+        texts[config] = config.read_text(encoding="utf-8", errors="replace")
+        parent = _yaml_value("INHERIT", texts[config])
+        config = Path(os.path.abspath(config.parent / parent)) if parent else config
+    return "\n".join(texts.values())
+
+
 def _is_page_of(config: Path | None, page_folder: Path) -> bool:
     """Return whether a site generator renders the pages in this folder.
 
@@ -263,22 +285,21 @@ def _is_page_of(config: Path | None, page_folder: Path) -> bool:
     """
     if config is None:
         return False
-    text = config.read_text(encoding="utf-8", errors="replace")
+    text = _read_config(config)
     if config.suffix == ".toml":
         try:
             pages = str(tomllib.loads(text).get("book", {}).get("src", "src"))
         except (tomllib.TOMLDecodeError, AttributeError):
             pages = "src"
     else:
-        match = re.search(r"""^docs_dir:[ \t]*["']?([^"'#\s]+)""", text, re.MULTILINE)
-        pages = match[1] if match else "docs"
+        pages = _yaml_value("docs_dir", text) or "docs"
     return page_folder.is_relative_to(os.path.abspath(config.parent / pages))
 
 
 def _check_mdbook_include(link: LinkRef, root: Path) -> CheckResult:
     """Verify a file that mdBook includes, whose path is relative to the page."""
     if ".." in link.target.split("/"):
-        outside = _check_outside_repository(link, link.target, root)
+        outside = _check_outside_repository(link, link.target, root, on_github=False)
         if outside is not None:
             return outside
     path = link.source_file.parent / link.target
@@ -291,10 +312,22 @@ def _check_mdbook_include(link: LinkRef, root: Path) -> CheckResult:
 
 def _check_snippet(link: LinkRef, folders: list[Path], config: Path | None) -> CheckResult:
     """Verify a MkDocs snippet, whose path is relative to where MkDocs runs or to base_path."""
-    if any(os.path.isfile(folder / link.target) for folder in folders):
+    found = [folder for folder in folders if os.path.isfile(folder / link.target)]
+    # MkDocs runs beside its configuration or above it, and looks only there without a base_path.
+    if found and (config is None or config.parent.is_relative_to(found[-1])):
         return CheckResult(link=link, status=LinkStatus.OK)
-    text = config.read_text(encoding="utf-8", errors="replace") if config else ""
-    if config and re.search(r"^[^#\n]*\bbase_path\b", text, re.MULTILINE):
+    sets_base_path = config and re.search(
+        r"^[^#\n]*\bbase_path\b", _read_config(config), re.MULTILINE
+    )
+    if found and sets_base_path:
+        return CheckResult(link=link, status=LinkStatus.OK)
+    if found:
+        return CheckResult(
+            link=link,
+            status=LinkStatus.REVIEW,
+            message=f"Snippet is in {found[-1]}, where MkDocs looks only if base_path names it",
+        )
+    if config and sets_base_path:
         return CheckResult(
             link=link,
             status=LinkStatus.REVIEW,

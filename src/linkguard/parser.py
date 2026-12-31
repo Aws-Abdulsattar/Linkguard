@@ -884,28 +884,41 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
     return links
 
 
-def _transclusion_lines(markdown_text: str) -> Iterator[tuple[int, str, bool]]:
-    """Yield each line outside HTML comments with its number and whether it is in a code block."""
-    lines = _strip_html_comments(_blank_frontmatter(markdown_text)).splitlines()
+def _transclusion_lines(markdown_text: str, *, is_page: bool) -> list[str]:
+    """Return the lines that can include a file, with the others blank.
+
+    A site generator reads its pages before their Markdown, so there each line can. Elsewhere,
+    a directive in an HTML comment or a code block is off or an example.
+    """
+    markdown_text = _blank_frontmatter(markdown_text)
+    if is_page:
+        return markdown_text.splitlines()
+    lines = _strip_html_comments(markdown_text).splitlines()
     outside_code = {number for number, _ in _link_content_lines(lines)}
-    for number, line in enumerate(lines, start=1):
-        yield number, line, number not in outside_code
+    return [line if number in outside_code else "" for number, line in enumerate(lines, start=1)]
+
+
+def _without_escaped_include(line: str) -> str:
+    """Remove what a backslash keeps mdBook from reading, up to the last "}}" of the line."""
+    start, end = line.find("\\{{#"), line.rfind("}}")
+    return line[:start] + line[end + 2 :] if 0 <= start < end else line
 
 
 def extract_mdbook_includes(
     file_path: Path, markdown_text: str, *, is_book: bool = False
 ) -> list[LinkRef]:
-    """Extract the files that mdBook includes, in a book also those in code."""
+    """Extract the files that mdBook includes, in a book also those in code and comments."""
+    lines = _transclusion_lines(markdown_text, is_page=is_book)
+    lines = [_without_escaped_include(line) for line in lines]
+    text = "\n".join(lines if is_book else map(_without_code_spans, lines))
     links: list[LinkRef] = []
-    for number, line, in_code in _transclusion_lines(markdown_text):
-        if in_code and not is_book:
-            continue
-        # A backslash keeps the text as it is, up to the last "}}" of the line.
-        line = line.partition("\\{{#")[0]
-        for match in _MDBOOK_INCLUDE_RE.finditer(line if is_book else _without_code_spans(line)):
-            quoted = match["quoted"]
-            target = re.sub(r'\\(["\\])', r"\1", quoted) if quoted else match["path"]
-            links.append(LinkRef(file_path, number, target, is_external=False))
+    number, counted = 1, 0
+    for match in _MDBOOK_INCLUDE_RE.finditer(text):
+        number += text.count("\n", counted, match.start())
+        counted = match.start()
+        quoted = match["quoted"]
+        target = re.sub(r'\\(["\\])', r"\1", quoted) if quoted else match["path"]
+        links.append(LinkRef(file_path, number, target, is_external=False))
     return links
 
 
@@ -921,23 +934,19 @@ def _snippet_path(written: str) -> str:
 def extract_snippets(
     file_path: Path, markdown_text: str, *, is_site: bool = False
 ) -> list[LinkRef]:
-    """Extract the snippets that MkDocs includes, in its site also those in code blocks."""
+    """Extract the snippets that MkDocs includes, in its site also those in code and comments."""
     links: list[LinkRef] = []
-    block: list[LinkRef] | None = None
-    for number, line, in_code in _transclusion_lines(markdown_text):
-        if in_code and not is_site:
-            continue
+    in_block = False
+    lines = _transclusion_lines(markdown_text, is_page=is_site)
+    for number, line in enumerate(lines, start=1):
         match = _SNIPPET_RE.match(line)
         if match and match["path"] is None:
-            # Elsewhere a bare marker is a line to cut along. A block without an end is ignored.
-            if block is not None:
-                links += block
-            block = [] if block is None and is_site else None
+            # Elsewhere a bare marker is a line to cut along. A block can go on to the last line.
+            in_block = is_site and not in_block
             continue
-        if match and block is not None:
+        if match and in_block:
             continue
-        path = _snippet_path(match["path"] if match else line if block is not None else "")
+        path = _snippet_path(match["path"] if match else line if in_block else "")
         if path:
-            found = links if block is None else block
-            found.append(LinkRef(file_path, number, path, is_external=False))
+            links.append(LinkRef(file_path, number, path, is_external=False))
     return links

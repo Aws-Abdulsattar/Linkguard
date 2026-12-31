@@ -578,6 +578,15 @@ def test_mdbook_includes_are_relative_to_the_page(tmp_path: Path) -> None:
     }
 
 
+def test_an_include_never_means_a_github_page(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "page.md").write_text("{{#include ../../releases}} [link](../../issues)\n")
+    assert _check(tmp_path) == {
+        "../../releases": LinkStatus.REVIEW,
+        "../../issues": LinkStatus.SKIPPED,
+    }
+
+
 def test_snippets_are_found_beside_the_page_or_above_it(tmp_path: Path) -> None:
     (tmp_path / "docs/guide").mkdir(parents=True)
     for name in ("LICENSE", "docs/abbr.md", "docs/guide/part.md"):
@@ -591,11 +600,31 @@ def test_snippets_are_found_beside_the_page_or_above_it(tmp_path: Path) -> None:
     for root in (tmp_path, tmp_path / "docs/guide/page.md"):
         assert _check(root) == {**found, "gone.md": LinkStatus.BROKEN}
 
-    config = tmp_path / "mkdocs.yml"
-    config.write_text("# base_path: old\n")
-    assert _check(tmp_path)["gone.md"] is LinkStatus.BROKEN
-    config.write_text("markdown_extensions:\n  - pymdownx.snippets:\n      base_path: [parts]\n")
-    assert _check(tmp_path) == {**found, "gone.md": LinkStatus.REVIEW}
+
+def test_mkdocs_yml_says_where_snippets_are(tmp_path: Path) -> None:
+    (tmp_path / "site/docs").mkdir(parents=True)
+    for name in ("LICENSE", "site/top.md", "site/docs/part.md"):
+        (tmp_path / name).touch()
+    (tmp_path / "site/docs/page.md").write_text(
+        '--8<-- "LICENSE"\n--8<-- "top.md"\n--8<-- "part.md"\n--8<-- "gone.md"\n'
+    )
+    # MkDocs runs beside its configuration or above it, so part.md needs a base_path.
+    found = {"LICENSE": LinkStatus.OK, "top.md": LinkStatus.OK}
+    unset = {**found, "part.md": LinkStatus.REVIEW, "gone.md": LinkStatus.BROKEN}
+    is_set = {**found, "part.md": LinkStatus.OK, "gone.md": LinkStatus.REVIEW}
+    base_path = "markdown_extensions:\n  - pymdownx.snippets:\n      base_path: [parts]\n"
+    config, common = tmp_path / "site/mkdocs.yml", tmp_path / "common.yml"
+    common.write_text(base_path)
+    for text, expected in (
+        ("# base_path: old\n", unset),
+        (base_path, is_set),
+        ("INHERIT: ../common.yml\n", is_set),
+        ("INHERIT: '../common.yml'  # shared\n", is_set),
+        ("INHERIT: missing.yml\n", unset),
+        ("INHERIT: mkdocs.yml\n", unset),
+    ):
+        config.write_text(text)
+        assert _check(tmp_path) == expected, text
 
 
 def test_ignore_patterns_cover_transclusions(tmp_path: Path) -> None:
@@ -612,6 +641,8 @@ def test_ignore_patterns_cover_transclusions(tmp_path: Path) -> None:
         ("book.toml", "not toml", "src"),
         ("mkdocs.yml", "site_name: Docs\n", "docs"),
         ("mkdocs.yaml", "docs_dir: 'text'  # here\n", "text"),
+        ("mkdocs.yml", 'docs_dir: "my docs"\n', "my docs"),
+        ("mkdocs.yml", "docs_dir: my docs # here\n", "my docs"),
     ],
 )
 def test_transclusions_in_code_count_only_in_the_pages_of_a_site(

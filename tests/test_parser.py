@@ -1158,11 +1158,17 @@ def test_mdbook_includes_are_read_without_their_range() -> None:
 ```rust
 {{#include listing.rs}}
 ```
+{{#include
+next-line.md}} {{#include wrapped.md:2:
+}}
 """
-    outside = [(1, "a.md"), (1, "dir/b.rs"), (2, "c.rs"), (2, "d.rs"), (2, 'my "e".md')]
-    for is_book, in_code in ((False, []), (True, [(4, "in-code.md"), (8, "listing.rs")])):
+    outside = {(1, "a.md"), (1, "dir/b.rs"), (2, "c.rs"), (2, "d.rs"), (2, 'my "e".md')}
+    outside |= {(10, "next-line.md"), (11, "wrapped.md")}
+    # mdBook reads a page before its Markdown, so there code and comments make no difference.
+    in_book = {(4, "in-code.md"), (5, "comment.md"), (8, "listing.rs")}
+    for is_book, expected in ((False, outside), (True, outside | in_book)):
         links = extract_mdbook_includes(Path("doc.md"), markdown, is_book=is_book)
-        assert [(link.line_number, link.target) for link in links] == outside + in_code
+        assert {(link.line_number, link.target) for link in links} == expected
 
 
 def test_snippets_are_read_without_their_lines_or_section() -> None:
@@ -1191,11 +1197,16 @@ block-1.md
 block-2.md:7
 ---8<---
 
+<!--
+--8<-- "comment.md"
+-->
+
 ---8<---
-not closed
+not-closed.md
 """
     outside = [(1, "a.md"), (4, "b.md"), (6, "c.md"), (7, "d.md")]
     site = [(16, "code.py"), (20, "block-1.md"), (23, "block-2.md")]
+    site += [(27, "comment.md"), (31, "not-closed.md")]
     for is_site, only_in_a_site in ((False, []), (True, site)):
         links = extract_snippets(Path("doc.md"), markdown, is_site=is_site)
         assert [(link.line_number, link.target) for link in links] == outside + only_in_a_site
@@ -1205,6 +1216,7 @@ def test_unfinished_transclusions_take_linear_time() -> None:
     start = time.perf_counter()
     for text in (
         "{{#include a" * 20_000,
+        "{{#include\n" * 20_000,
         "{{#include " + "a" * 100_000,
         "\\{{#" * 40_000,
         '--8<-- "a' * 20_000,
