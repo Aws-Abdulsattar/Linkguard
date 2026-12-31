@@ -8,11 +8,21 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Check that the files a page includes with mdBook's `{{#include}}`, `{{#rustdoc_include}}` and `{{#playground}}`, or with a MkDocs snippet (`--8<--`), exist. A snippet is `[REVIEW]` when only `base_path` can tell whether MkDocs finds it (#70).
+
+## [0.6.0] - 2026-12-31
+
+Thank you to the twelve contributors behind this release:
+@haseemajaz, @aditya0015raj, @shi1720, @AryanCodes352,
+@Orange-Kirk, @qiaobochi040726-source, @IamWasee, @GodBoii,
+@aprasad-atlassian, @Nitjsefnie, @FieldHacker, and @sunxiuguo.
+
+### Added
+
 - Report external `#fragment` links as `[REVIEW]` when the anchor is missing from, or cannot be confirmed in, the destination HTML, instead of calling them broken. Permanent redirects keep their fragment when rewritten with `--fix-redirects`, while the review warning remains visible (#52).
 - Resolve links to rendered pages, such as `./routing` or `ch03.html` in VitePress and mdBook projects, to their Markdown source before reporting them broken, and check their anchors there. An anchor on a link to a folder is checked in its `index.md`, unless the folder has a README or a page of the same name beside it (#68).
 - Skip links to a repository's own GitHub pages, such as `../../releases` in the root README, instead of reporting them as missing files. Any other link that leaves the repository is reported as `[REVIEW]`, whatever exists beside the checkout (#105).
 - Skip links to template expressions, whose destination contains `{{` or `{%`, instead of reporting them as missing files, and recognize MyST targets as anchors: `(label)=` on its own line and the `:name:` option of a directive (#69).
-- Check that the files a page includes with mdBook's `{{#include}}`, `{{#rustdoc_include}}` and `{{#playground}}`, or with a MkDocs snippet (`--8<--`), exist. A missing snippet is `[REVIEW]` when `mkdocs.yml` sets `base_path` (#70).
 
 ### Fixed
 
