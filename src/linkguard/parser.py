@@ -686,7 +686,7 @@ def extract_anchors(markdown_text: str) -> set[str]:
         html_lines.append(_without_code_spans(line))
         footnote = _FOOTNOTE_DEF_RE.match(line)
         if footnote:
-            anchors.add(f"fn:{footnote.group(1).lower()}")
+            anchors.add(f"fn:{footnote.group(1)}")
 
         match = _HEADING_RE.match(content)
         if match:

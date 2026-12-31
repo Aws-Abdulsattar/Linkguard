@@ -228,7 +228,7 @@ def check_internal_link(
 
     if anchor and target_path.is_file() and target_path.suffix.lower() in {".md", ".markdown"}:
         anchors = _get_anchors(target_path, anchor_cache)
-        if anchor.lower() not in anchors:
+        if anchor not in anchors:
             return CheckResult(
                 link=link,
                 status=LinkStatus.BROKEN,
