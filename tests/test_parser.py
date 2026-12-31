@@ -1034,6 +1034,9 @@ def test_links_to_template_expressions_are_skipped() -> None:
 def test_links_in_a_colon_fenced_code_directive_are_code() -> None:
     markdown = ":::{note}\n[a](a.md)\n:::\n:::{code-block} md\n[b](b.md)\n:::\n[c](c.md)\n"
     assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["a.md", "c.md"]
+    # Unclosed, it ends with its list item.
+    markdown = "- item\n\n  :::{code-block} md\n  [a](a.md)\n\n[b](b.md)\n<!-- [c](c.md) -->\n"
+    assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["b.md"]
 
 
 @pytest.mark.parametrize(
@@ -1042,7 +1045,7 @@ def test_links_in_a_colon_fenced_code_directive_are_code() -> None:
         ("(My-Target)=\n# Title\n", {"my-target", "title"}),
         (
             "Text\n(fig.1:a_b)=\n\n> (quoted)=\n> # In a quote",
-            {"fig.1:a_b", "quoted", "in-a-quote"},
+            {"fig.1:a_b", "fig-1-a-b", "quoted", "in-a-quote"},
         ),
         ("(label)=\n---\n# Label", {"label"}),
         ("See (label)= here, `(code)=`\n\n    (indented)=\n\n()=", set()),
@@ -1100,6 +1103,16 @@ def test_links_in_a_colon_fenced_code_directive_are_code() -> None:
         ("    :::{code-block} md\n    (shown)=\n\n# After", {"after"}),
         (":::{code-block\n# After", {"after"}),
         ("- item\n:::\n  <pre>\n# After", {"after"}),
+        ("- item\n\n  :::{code-block} md\n  # Shown\n\n# After", {"after"}),
+        ("> - item\n>\n>   :::{code-block} md\n>   # Shown\n>\n> # After", {"after"}),
+        # A label is linked by its name or by the id that docutils makes of it.
+        (
+            "(My Figure)=\n(1. my.figure_)=\n(my_label)=",
+            {"my figure", "my-figure", "1. my.figure_", "my_label", "my-label"},
+        ),
+        (":::{note}\n:name: Café (new)\n:::", {"café (new)", "cafe-new"}),
+        # A code span opens no directive.
+        ("```{note}```\n:name: shown", set()),
     ],
 )
 def test_myst_targets_and_directive_names_are_anchors(markdown: str, expected: set[str]) -> None:
