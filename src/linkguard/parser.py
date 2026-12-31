@@ -74,6 +74,13 @@ _EMPHASIS_RE = re.compile(r"(?<![\w\\])(_{1,2})(?![_\s])(.+?)(?<![\s_])\1(?!\w)"
 # and footnote definitions "[^1]:" (rendered as #fn:1 by MkDocs/Python-Markdown).
 _ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
 _FOOTNOTE_DEF_RE = re.compile(r"^\s{0,3}\[\^([^\]]+)\]:")
+# MyST: "(label)=" on a line of its own, and the option ":name: label" of a directive, such as
+# "```{figure} image.png" or ":::{note}". The options are the lines right after its opening.
+_MYST_TARGET_RE = re.compile(r"^\s{0,3}\((?P<label>.+)\)=\s*$")
+_MYST_DIRECTIVE_RE = re.compile(r"^\s*(?:`{3,}|~{3,}|:{3,})\s*\{(?P<name>[a-zA-Z][\w:+.-]*)\}")
+_MYST_OPTION_RE = re.compile(
+    r"""^\s*:(?!::)(?:name:\s*(?P<quote>["']?)(?P<label>\S.*?)(?P=quote)\s*$)?"""
+)
 
 # Any URI scheme (mailto:, vscode:, doi:, ...) or protocol-relative //host
 # destination can never be a repo file, so it is skipped like mailto today.
@@ -204,10 +211,12 @@ def _tag_quote(text: str, quote: str = "") -> str | None:
 def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
     """Yield raw lines and their blockquote content; blank fenced lines separate headings.
 
+    The raw line is blank for all of a fenced block, and the content for all but MyST markup.
     Content is None for raw HTML, where only HTML anchors count.
     """
     fence = _FenceTracker()
     fence_depth = 0
+    myst_markup: tuple[re.Pattern[str], ...] = ()
     comment_depth: int | None = None
     raw_depth: int | None = None
     raw_indent = 0
@@ -309,6 +318,7 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
                     paragraphs.discard(level)
                     reference_only.discard(level)
         candidate = quoted[offsets[fence_depth] :]
+        was_open = fence.is_open
         if fence_depth and candidate.startswith("    "):
             covered = fence.is_open
         else:
@@ -316,7 +326,18 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
         if covered:
             paragraphs.discard(depth)
             reference_only.discard(depth)
-            yield "", ""
+            if was_open:
+                shown = any(pattern.match(candidate) for pattern in myst_markup)
+            else:
+                shown = directive = _MYST_DIRECTIVE_RE.match(candidate)
+                if directive is None:
+                    myst_markup = ()
+                elif directive["name"].startswith(("code", "sourcecode")):
+                    myst_markup = (_MYST_OPTION_RE,)
+                else:
+                    # The body is Markdown and can hold other directives.
+                    myst_markup = (_MYST_OPTION_RE, _MYST_DIRECTIVE_RE, _MYST_TARGET_RE)
+            yield "", candidate if shown else ""
             continue
         indents = list_indents.setdefault(depth, [])
         if lazy:
@@ -407,9 +428,18 @@ def extract_anchors(markdown_text: str) -> set[str]:
         definitions = _reference_definitions(_link_content_lines(lines))
 
     previous = ""
+    in_options = False
     for line, content in _anchor_lines(markdown_text.splitlines()):
         if content is None:
             html_lines.append(line)
+            previous = ""
+            in_options = False
+            continue
+        option = _MYST_OPTION_RE.match(content) if in_options else None
+        in_options = bool(option or _MYST_DIRECTIVE_RE.match(content))
+        myst_label = option or _MYST_TARGET_RE.match(content)
+        if myst_label and myst_label["label"]:
+            anchors.add(myst_label["label"].strip().lower())
             previous = ""
             continue
         anchors.update(match.group(1).lower() for match in _ATTR_ID_RE.finditer(line))
@@ -724,6 +754,9 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
             if not target or target.startswith("//"):
                 continue
             if not is_external and _SCHEME_RE.match(target):
+                continue
+            # A template expression (Jinja, Liquid, Nunjucks) is a path only after the build.
+            if "{{" in target or "{%" in target:
                 continue
             links.append(
                 LinkRef(

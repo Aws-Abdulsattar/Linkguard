@@ -533,3 +533,24 @@ def test_explicit_empty_redirect_fragment_is_not_restored() -> None:
     assert result.status == LinkStatus.REDIRECT
     assert result.final_url == "https://example.com/new"
     fetch.assert_not_called()
+
+
+def test_links_to_templates_and_myst_targets(tmp_path: Path) -> None:
+    (tmp_path / "guide.md").write_text(
+        "(setup)=\n# Getting started\n\n```{figure} plot.png\n:name: fig-plot\n```\n\n"
+        "```\n(sample)=\n```\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "README.md").write_text(
+        "[T]({{base}}/x.md)\n[A](guide.md#setup)\n[B](guide.md#fig-plot)\n"
+        "[C](guide.md#sample)\n[D](guide.md#other)\n[E](missing.md)\n",
+        encoding="utf-8",
+    )
+    results = run_checks(tmp_path, internal_only=True)
+    assert {result.link.target: result.status for result in results} == {
+        "guide.md#setup": LinkStatus.OK,
+        "guide.md#fig-plot": LinkStatus.OK,
+        "guide.md#sample": LinkStatus.BROKEN,
+        "guide.md#other": LinkStatus.BROKEN,
+        "missing.md": LinkStatus.BROKEN,
+    }

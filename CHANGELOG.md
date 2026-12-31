@@ -11,6 +11,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Report external `#fragment` links as `[REVIEW]` when the anchor is missing from, or cannot be confirmed in, the destination HTML, instead of calling them broken. Permanent redirects keep their fragment when rewritten with `--fix-redirects`, while the review warning remains visible (#52).
 - Resolve links to rendered pages, such as `./routing` or `ch03.html` in VitePress and mdBook projects, to their Markdown source before reporting them broken, and check their anchors there. An anchor on a link to a folder is checked in its `index.md`, unless the folder has a README or a page of the same name beside it (#68).
 - Skip links to a repository's own GitHub pages, such as `../../releases` in the root README, instead of reporting them as missing files. Any other link that leaves the repository is reported as `[REVIEW]`, whatever exists beside the checkout (#105).
+- Skip links to template expressions, whose destination contains `{{` or `{%`, instead of reporting them as missing files, and recognize MyST targets as anchors: `(label)=` on its own line and the `:name:` option of a directive (#69).
 
 ### Fixed
 

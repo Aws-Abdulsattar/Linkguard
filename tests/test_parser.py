@@ -1017,3 +1017,58 @@ def test_true_thematic_break_exits_list_before_raw_html():
 @pytest.mark.parametrize("prefix", ["-", "*", "+", "1.", "9."])
 def test_deep_nested_list_markers_keep_target_heading(prefix):
     assert "after" in extract_anchors((prefix + " ") * 4096 + "item\n# After\n")
+
+
+def test_links_to_template_expressions_are_skipped() -> None:
+    markdown = """[a]({{base}}/guide.md) [b](<{{ url }}/guide.md>) [c](<{% link guide.md %}>)
+![d]({{assets}}/logo.png) <a href="{{ url_for('page') }}">e</a> <img src="{% static 'x.png' %}">
+[f](https://{{host}}/docs) <https://{{host}}/docs> [g][ref]
+[h](missing.md) [i {{name}}](other.md) [j]({one}.md)
+
+[ref]: {{base}}/guide.md
+"""
+    targets = [link.target for link in extract_links(Path("doc.md"), markdown)]
+    assert targets == ["missing.md", "other.md", "{one}.md"]
+
+
+@pytest.mark.parametrize(
+    ("markdown", "expected"),
+    [
+        ("(My-Target)=\n# Title\n", {"my-target", "title"}),
+        (
+            "Text\n(fig.1:a_b)=\n\n> (quoted)=\n> # In a quote",
+            {"fig.1:a_b", "quoted", "in-a-quote"},
+        ),
+        ("(label)=\n---\n# Label", {"label"}),
+        ("See (label)= here, `(code)=`\n\n    (indented)=\n\n()=", set()),
+        ("```md\n(label)=\n```", set()),
+        (
+            "```{figure} a.png\n:alt: A\n:name: Fig-A\n\nCaption\n:name: not-an-option\n```",
+            {"fig-a"},
+        ),
+        (
+            '~~~{math}\n:name: "eq-1"\nx\n~~~\n\n> ```{table}\n> :name: tab-1\n> ```',
+            {"eq-1", "tab-1"},
+        ),
+        (":::{note} Title\n:class: tip\n:name: note-1\n# Inside\n:::", {"note-1", "inside"}),
+        (":::{note}\n\n:name: after-a-blank-line\n:::\n\n:name: no-directive", set()),
+        # The body of a directive can hold targets and other directives.
+        (
+            "````{margin}\n(in-margin)=\n```{figure} a.png\n:name: nested\n```\n````\n# End",
+            {"in-margin", "nested", "end"},
+        ),
+        ("::::{grid}\n:::{card}\n:name: card-1\n:::\n::::", {"card-1"}),
+        # Examples of the syntax are code.
+        (
+            "````{code-block} md\n:name: listing\n\n(shown)=\n```{note}\n:name: shown\n```\n````",
+            {"listing"},
+        ),
+        (
+            "````md\n```{figure} a.png\n:name: shown\n```\n:::{note}\n:name: shown-too\n:::\n````",
+            set(),
+        ),
+        ("<!--\n(hidden)=\n:::{note}\n:name: hidden-too\n:::\n-->", set()),
+    ],
+)
+def test_myst_targets_and_directive_names_are_anchors(markdown: str, expected: set[str]) -> None:
+    assert extract_anchors(markdown) == expected
