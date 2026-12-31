@@ -109,17 +109,19 @@ _MDX_HEADING_ID_RE = re.compile(
     r"\{[ \t]*(?:/\*[ \t]*#([A-Za-z0-9_.:-]+)[ \t]*\*/|#([A-Za-z0-9_.:-]+))[ \t]*\}"
 )
 _JAVASCRIPT_RE = re.compile(
-    r"""/\*(?:(?!\*/).)*+(?:\*/)?|(?<!:)//[^\n]*|"(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|`(?:\\.|[^`\\])*+`"""
+    r"""/\*(?:(?!\*/).)*+(?:\*/)?|(?<!:)//[^\n]*|"(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|\\["'\\]"""
     r"""|(?:(?<=[({\[,;=:!&|?])|(?<==>)|(?<=\breturn))\s*+"""
     r"""/(?!\*)(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}+\]|[^/\\\[\n]){1,200}+/"""
-    r"""|(?P<open>[{(\[])|(?P<close>[})\]])|(?P<blank>\n(?=[ \t]*(?:\n|\Z)))""",
+    r"""|(?P<open>[{(\[])|(?P<close>[})\]])|(?P<tick>`)|(?P<blank>\n(?=[ \t]*(?:\n|\Z)))""",
     re.DOTALL,
 )
+_TEMPLATE_RE = re.compile(r"\\.|(?P<tick>`)|(?P<open>\$\{)", re.DOTALL)
 # What starts a code span, an expression or a tag, and an escape or an attribute, where a brace is
 # text. The names are those that _HTML_LINK_RE and _HTML_IMAGE_RE read.
 _MDX_TOKEN_RE = re.compile(
     r"\\.|(?:(?<=\s)(?P<name>href|src)\s*+)?=|`++|\{|<(?:(?P<tag>a|img)(?=\s)|(?=[a-zA-Z]))|>"
 )
+_ATTRIBUTE_TEXT = str.maketrans({"[": "&#91;", "<": "&#60;", "=": "&#61;"})
 _MDX_QUOTE_RE = re.compile(r"""\s*+(["'])""")
 _BLANK_LINE_RE = re.compile(r"^[ \t]*(?:\n|\Z)", re.MULTILINE)
 # A page with a brace that never closes doesn't compile. The limit keeps thousands of them from
@@ -424,16 +426,44 @@ def _javascript_end(text: str, start: int, *, statement: bool, tries: int) -> in
     if tries >= _MAX_UNCLOSED:
         return None
     depth = 0
-    for token in _JAVASCRIPT_RE.finditer(text, start):
-        if token["open"]:
+    in_template = False
+    # The depth around each ${ that is open. Its template goes on after the brace that closes it.
+    outer: list[int] = []
+    # Where the outermost template started, with the depth there: one that never ends is no
+    # template, but a backtick in the text of a tag.
+    template: tuple[int, int] | None = None
+    ticks = True
+    position = start
+    while True:
+        token = (_TEMPLATE_RE if in_template else _JAVASCRIPT_RE).search(text, position)
+        if not token:
+            if template is None:
+                return len(text) if statement and depth <= 0 else None
+            position, depth = template
+            in_template = ticks = False
+            outer = []
+            template = None
+            continue
+        position = token.end()
+        kind = token.lastgroup
+        if kind == "tick" and ticks:
+            in_template = not in_template
+            if not outer:
+                template = (position, depth) if in_template else None
+        elif kind == "open":
+            if in_template:
+                outer.append(depth)
+                in_template = False
             depth += 1
-        elif token["close"]:
+        elif kind == "close":
             depth -= 1
-            if depth == 0 and not statement:
-                return token.end()
-        elif token["blank"] and depth <= 0 and statement:
+            if outer and depth == outer[-1]:
+                outer.pop()
+                in_template = True
+            elif depth == 0 and not statement:
+                return position
+        elif kind == "blank" and depth <= 0 and statement:
             return token.start()
-    return len(text) if statement and depth <= 0 else None
 
 
 def _quote_depth(line: str) -> int:
@@ -549,8 +579,8 @@ def without_mdx_code(markdown_text: str) -> str:
                 end = close
                 kept = text[start:end]
                 if not token["name"] or token["name"] != link_name:
-                    # The text of an attribute is no Markdown.
-                    kept = kept.replace("[", "&#91;")
+                    # The text of an attribute holds no link, in Markdown or in HTML.
+                    kept = token[0] + text[start + len(token[0]) : end].translate(_ATTRIBUTE_TEXT)
         elif in_heading and (heading_id := _MDX_HEADING_ID_RE.match(text, start)):
             end = heading_id.end()
             kept = f"{{#{heading_id[1] or heading_id[2]}}}"

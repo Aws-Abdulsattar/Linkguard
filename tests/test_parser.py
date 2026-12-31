@@ -1471,6 +1471,10 @@ Text {count} [x](./expression.md) `{` [x](./code.md) \\{ [x](./escaped.md) } {"}
         "{ f(\n    /}}/, '[x](./code.md)') }",
         "{ () => { return\t/}}/.test('[x](./code.md)') } }",
         "{ /* } */ '[x](./code.md)' }",
+        "{ `outer ${`inner }`}` + '[x](./code.md)' }",
+        "{ `${ { a: `}` }.a }\\`}` + '[x](./code.md)' }",
+        "{ `{\n\n[x](./code.md)` }",
+        "{ <p>the ` key, [x](./code.md)</p> }",
         "{ <a href='https://x.y'>/{a}/ [x](./code.md)</a> }",
         "> ~~~js\n> {\n> ~~~\n",
         "- > ~~~js\n  > {\n  > ~~~\n",
@@ -1482,6 +1486,9 @@ Text {count} [x](./expression.md) `{` [x](./code.md) \\{ [x](./escaped.md) } {"}
         '<Card data-href="[x](./code.md)" />',
         '<Card href="[x](./code.md)" />',
         '<a data-href="[x](./code.md)" />',
+        "<Card title='<a href=\"./code.md\">x</a> <https://x.y/code.md>' />",
+        "<Card title='<img src=\"./code.md\">' />",
+        "<a id='a' title=' href=\"./code.md\"'>a</a>",
         "<Card\n  title='{ [x](./code.md)\n  [x][ref]'\n/>\n\n[ref]: ./code.md\n",
     ],
 )
@@ -1557,6 +1564,9 @@ def test_unfinished_mdx_takes_linear_time() -> None:
         "<a " + "href " * 50_000,
         "<a " + "= " * 50_000,
         "<a =" + " " * 200_000,
+        "{`" + "\\`" * 50_000,
+        "{'" + "\\'" * 50_000,
+        "{`${" * 20_000,
     ):
         without_mdx_code(text)
     assert time.perf_counter() - start < 10
