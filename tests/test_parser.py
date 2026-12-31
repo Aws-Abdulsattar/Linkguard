@@ -1037,6 +1037,12 @@ def test_links_in_a_colon_fenced_code_directive_are_code() -> None:
     # Unclosed, it ends with its list item.
     markdown = "- item\n\n  :::{code-block} md\n  [a](a.md)\n\n[b](b.md)\n<!-- [c](c.md) -->\n"
     assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["b.md"]
+    # Outside a list, a line further left than the opening is still code.
+    markdown = "  :::{code-block} md\n<!--\n  :::\n-->\n[c](c.md)\n"
+    assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["c.md"]
+    # In a list item its indentation counts from the item, however deep the item is.
+    markdown = "10. item\n\n    :::{code-block} md\n    <!--\n    :::\n\n[d](d.md)\n"
+    assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["d.md"]
 
 
 @pytest.mark.parametrize(
@@ -1111,6 +1117,10 @@ def test_links_in_a_colon_fenced_code_directive_are_code() -> None:
             {"my figure", "my-figure", "1. my.figure_", "my_label", "my-label"},
         ),
         (":::{note}\n:name: Café (new)\n:::", {"café (new)", "cafe-new"}),
+        (
+            "(Straße)=\n(Smørrebrød)=\n(Łódź)=",
+            {"straße", "strasze", "smørrebrød", "smorrebrod", "łódź", "lodz"},
+        ),
         # A code span opens no directive.
         ("```{note}```\n:name: shown", set()),
     ],
