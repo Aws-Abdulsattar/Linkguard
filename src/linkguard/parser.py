@@ -275,7 +275,7 @@ class _FenceTracker:
 
     def left_by(self, line: str, container: int) -> bool:
         """Return whether a line leaves the list item that holds an open fence."""
-        return self.is_open and bool(line.strip()) and _indent(line) < container
+        return self.is_open and container > 0 and bool(line.strip()) and _indent(line) < container
 
     @property
     def is_open(self) -> bool:
@@ -411,7 +411,7 @@ def _anchor_lines(
     plain: dict[int, bool] = {}
     reference_only: set[int] = set()
     empty_items: dict[int, int] = {}
-    quote = _QuoteInItem()
+    quote: _QuoteInItem | None = None
     attribute_quote: str | None = None
     attribute_depth = 0
     attribute_indent = 0
@@ -426,7 +426,7 @@ def _anchor_lines(
             offsets.append(marker.end())
         depth = len(offsets) - 1
         # Only a line that is read to its end goes on with the quote above it.
-        quote_above, quote = quote, _QuoteInItem()
+        quote_above, quote = quote, None
         relative = quoted[offsets[-1] :].expandtabs(4)
         indent = len(relative) - len(relative.lstrip(" "))
         for previous_depth in list(list_indents):
@@ -587,8 +587,10 @@ def _anchor_lines(
             raw_indent = container
         content = relative[container:]
         myst = _MYST_TARGET_RE.match(content) or _MYST_DIRECTIVE_RE.match(content)
-        quote = quote_above
-        text = quote.text(content)
+        text = content
+        if _QUOTE_MARKER_RE.match(content):
+            quote = quote_above or _QuoteInItem()
+            text = quote.text(content)
         if (
             not text.strip()
             or opening
