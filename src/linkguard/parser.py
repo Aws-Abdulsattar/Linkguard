@@ -116,6 +116,11 @@ def _indent(line: str) -> int:
     return len(text) - len(text.lstrip(" "))
 
 
+def _blank_before(line: str, content: int) -> str:
+    """Replace the list markers before the content of a line with spaces."""
+    return " " * content + line[content:]
+
+
 def _fence_opening(line: str, container: int = 0) -> re.Match[str] | None:
     """Match the line that opens a fence. Four spaces into its container a colon fence is code."""
     match = _FENCE_RE.match(line)
@@ -123,13 +128,6 @@ def _fence_opening(line: str, container: int = 0) -> re.Match[str] | None:
         if not match["info"].strip() or _indent(line) - container >= 4:
             return None
     return match
-
-
-def _innermost_container(line: str, list_indents: list[int]) -> int:
-    """Drop the list items that a line is outside of, and return the content indentation left."""
-    while list_indents and _indent(line) < list_indents[-1]:
-        list_indents.pop()
-    return list_indents[-1] if list_indents else 0
 
 
 def _item_content(line: str, marker: re.Match[str]) -> int:
@@ -179,7 +177,10 @@ class _ListItems:
         self._indents: list[int] = []
         # The paragraph is in a quote or in a list item that was left. Any list item can follow it.
         self._inner_paragraph = False
+        self._empty = False
         self.paragraph = False
+        # The line is less indented than its item, but goes on with the item's paragraph.
+        self.lazy = False
 
     @property
     def content(self) -> int:
@@ -188,12 +189,16 @@ class _ListItems:
 
     def leave(self, line: str) -> int:
         """Close the items that a line is outside of, and return the content indentation left."""
-        count = len(self._indents)
-        container = _innermost_container(line, self._indents)
-        self._inner_paragraph = self.paragraph and (
-            self._inner_paragraph or len(self._indents) < count
-        )
-        return container
+        self._empty = self.lazy = False
+        text = line.expandtabs(4)
+        while self._indents and _indent(line) < self._indents[-1]:
+            parent = self._indents[-2] if len(self._indents) > 1 else 0
+            if self.paragraph and not _anchor_block_start(text[min(parent, _indent(line)) :]):
+                self.lazy = True
+                break
+            self._indents.pop()
+            self._inner_paragraph = self.paragraph
+        return self.content
 
     def enter(self, line: str) -> int:
         """Open the items whose markers are on a line, and return its content indentation."""
@@ -202,7 +207,14 @@ class _ListItems:
         container = _open_list_items(line, outer, self._indents, interrupts)
         if container > outer:
             self.paragraph = self._inner_paragraph = False
+            self._empty = not line[container:].strip()
         return container
+
+    def skip_blank(self) -> None:
+        """End the paragraph, and the innermost item if nothing followed its marker."""
+        if self._empty:
+            self._indents.pop()
+        self._empty = self.paragraph = self._inner_paragraph = False
 
     def read(self, content: str) -> None:
         """Note whether the paragraph starts, goes on or ends with the content of a line."""
@@ -217,16 +229,24 @@ class _FenceTracker:
 
     def __init__(self) -> None:
         self._marker = ""
+        self._indent = 0
 
     def covers(self, line: str, container: int = 0) -> bool:
         """Return whether a line belongs to a fenced block, its fence lines included."""
         if not self._marker:
             opening = _fence_opening(line, container)
             self._marker = opening["marker"] if opening else ""
+            # Four spaces open a fence in a MkDocs admonition, which is no container here.
+            self._indent = _indent(line) if _indent(line) - container >= 4 else container
             return self.is_open
         match = _FENCE_RE.match(line)
         # Only the same character closes a fence, at least as often and with nothing after it.
-        if match and match["marker"].startswith(self._marker) and not match["info"].strip():
+        if (
+            match
+            and match["marker"].startswith(self._marker)
+            and not match["info"].strip()
+            and _indent(line) - self._indent < 4
+        ):
             self._marker = ""
         return True
 
@@ -509,7 +529,7 @@ def _anchor_lines(
         if len(indents) > outer and _indent(relative[container:]) >= 4:
             yield "", ""
             continue
-        if len(indents) > outer and fence.covers(relative[container:]):
+        if len(indents) > outer and fence.covers(_blank_before(relative, container), container):
             directive = _MYST_DIRECTIVE_RE.match(relative[container:])
             directive_indent = container
             if directive:
@@ -665,12 +685,15 @@ def _strip_html_comments(markdown_text: str) -> str:
         if not in_comment:
             content = line
             code = False
-            if not fence.is_open and line.strip():
+            if not fence.is_open and not line.strip():
+                items.skip_blank()
+            elif not fence.is_open:
                 expanded = line.expandtabs(4)
                 outer = items.leave(line)
-                container = items.enter(expanded)
-                content = " " * container + expanded[container:]
-                code = container > outer and _indent(expanded[container:]) >= 4
+                if not items.lazy:
+                    container = items.enter(expanded)
+                    content = _blank_before(expanded, container)
+                code = items.lazy or container > outer and _indent(expanded[container:]) >= 4
             if not code and fence.covers(content, container):
                 items.read("")
                 out_lines.append(line)
@@ -700,11 +723,17 @@ def _strip_html_comments(markdown_text: str) -> str:
                     i += 1
 
         out_lines.append("".join(result))
-        items.read(out_lines[-1].expandtabs(4)[container:])
+        if line.strip() and not items.lazy:
+            content = out_lines[-1].expandtabs(4)[container:]
+            items.read(content)
+            if out_lines[-1] != line and not content.strip():
+                out_lines[-1] += _EMPTY_COMMENT
 
     return "\n".join(out_lines)
 
 
+# What a comment leaves on a line of its own, where a blank line could end a list item.
+_EMPTY_COMMENT = "<!---->"
 _LIST_MARKER_RE = re.compile(r"^( *)(?:[-+*]|[0-9]{1,9}[.)]) +")
 _ANCHOR_LIST_MARKER_RE = re.compile(r"( *)(?:[-+*]|[0-9]{1,9}[.)])(?: +|$)")
 _THEMATIC_BREAK_RE = re.compile(r"^ {0,3}(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})$")
@@ -764,18 +793,26 @@ def _link_content_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
         if fence.is_open:
             fence = _FenceTracker()
         if not line.strip():
-            items.read("")
+            items.skip_blank()
             continue
         expanded = line.expandtabs(4)
         container = items.leave(line)
+        if items.lazy:
+            yield number, line
+            continue
         if _indent(line) - container >= 4 and not items.paragraph:
             continue
-        if fence.covers(expanded[container:]):
+        if fence.covers(_blank_before(expanded, container), container):
             items.read("")
             continue
         item = items.enter(expanded)
         content = expanded[item:]
-        if item > container and (_indent(content) >= 4 or fence.covers(content)):
+        if item > container and (
+            _indent(content) >= 4 or fence.covers(_blank_before(expanded, item), item)
+        ):
+            continue
+        if content.strip() == _EMPTY_COMMENT:
+            items.read("")
             continue
         items.read(content)
         yield number, line

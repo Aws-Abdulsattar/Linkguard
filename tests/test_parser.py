@@ -766,8 +766,19 @@ def test_only_a_matching_line_closes_a_fence(fenced: list[str]) -> None:
         ["- ```", *(f"  {line}" for line in HIDDEN)],
         ["- text", "  ```", *(f"  {line}" for line in HIDDEN)],
         ["- ```{code-block} md", *(f"  {line}" for line in HIDDEN), "  ```"],
+        ["- ~~~", "      ~~~", *(f"  {line}" for line in HIDDEN), "  ~~~"],
+        ["- text", "", "  ~~~", "      ~~~", *(f"  {line}" for line in HIDDEN), "  ~~~"],
     ],
-    ids=["bullet", "number", "nested", "unclosed", "unclosed below text", "directive"],
+    ids=[
+        "bullet",
+        "number",
+        "nested",
+        "unclosed",
+        "unclosed below text",
+        "directive",
+        "indented end",
+        "indented end below text",
+    ],
 )
 def test_a_fence_in_a_list_item_ends_there(fenced: list[str]) -> None:
     links, anchors = _links_and_anchors(*fenced, "- [seen](seen.md)", "", "# Seen")
@@ -782,12 +793,30 @@ def test_a_fence_in_a_list_item_ends_there(fenced: list[str]) -> None:
         ["-     ~~~", "", "  [seen](seen.md)"],
         ["paragraph", "2. ~~~", "   [seen](seen.md)"],
         ["- paragraph", "  2. ~~~", "     [seen](seen.md)"],
+        ["- text", "lazy", "  1. ~~~", "    [seen](seen.md)"],
+        ["1. text", "lazy", "", "    [seen](seen.md)"],
+        ["1. <!-- comment -->", "", "    [seen](seen.md)"],
     ],
-    ids=["indented code", "indented code and a blank line", "paragraph", "paragraph in a list"],
+    ids=[
+        "indented code",
+        "indented code and a blank line",
+        "paragraph",
+        "paragraph in a list",
+        "lazy line",
+        "lazy line and a blank line",
+        "comment",
+    ],
 )
 def test_a_line_that_opens_no_list_fence_hides_nothing(lines: list[str]) -> None:
     links, anchors = _links_and_anchors(*lines, "", "[after](after.md)", "", "# Seen")
     assert links == [(len(lines), "seen.md"), (len(lines) + 2, "after.md")]
+    assert anchors == {"seen"}
+
+
+def test_a_blank_line_ends_an_empty_list_item() -> None:
+    fenced = ("- ", "", "  ~~~", "[hidden](hidden.md)", "# Hidden", "~~~")
+    links, anchors = _links_and_anchors(*fenced, "", "[seen](seen.md)", "# Seen")
+    assert links == [(8, "seen.md")]
     assert anchors == {"seen"}
 
 
