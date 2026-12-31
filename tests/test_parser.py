@@ -827,6 +827,35 @@ def test_a_line_that_opens_no_list_fence_hides_nothing(lines: list[str]) -> None
     assert anchors == {"seen"}
 
 
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        ["> ~~~"],
+        ["> ~~~", "  > code"],
+        ["> > ```", "  > > code"],
+        ["> text", "  > # Quoted"],
+        [">"],
+    ],
+    ids=["fence", "line in a fence", "nested quote", "heading", "blank"],
+)
+@pytest.mark.parametrize("marker", ["-", "10."])
+def test_a_line_below_a_quote_without_open_text_leaves_the_list(
+    marker: str, quoted: list[str]
+) -> None:
+    inner = [" " * len(marker) + line[1:] for line in quoted[1:]]
+    lines = [f"{marker} {quoted[0]}", *inner, "text", "  ~~~", *HIDDEN, "~~~"]
+    links, anchors = _links_and_anchors(*lines, "", "[seen](seen.md)", "", "# Seen")
+    assert links == [(len(lines) + 2, "seen.md")]
+    assert anchors - {"quoted"} == {"seen"}
+
+
+def test_a_line_below_quoted_text_stays_in_the_list() -> None:
+    lines = ["- > text", "lazy", "  ~~~", *(f"  {line}" for line in HIDDEN)]
+    links, anchors = _links_and_anchors(*lines, "[seen](seen.md)", "", "# Seen")
+    assert links == [(len(lines) + 1, "seen.md")]
+    assert anchors == {"seen"}
+
+
 def test_a_blank_line_ends_an_empty_list_item() -> None:
     fenced = ("- ", "", "  ~~~", "[hidden](hidden.md)", "# Hidden", "~~~")
     links, anchors = _links_and_anchors(*fenced, "", "[seen](seen.md)", "# Seen")

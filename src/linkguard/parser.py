@@ -189,6 +189,7 @@ class _ListItems:
         self._indents: list[int] = []
         # The paragraph is in a quote or in a list item that was left. Any list item can follow it.
         self._inner_paragraph = False
+        self._quote = _QuoteInItem()
         self._empty = False
         self._plain = False
         self.paragraph = False
@@ -215,6 +216,8 @@ class _ListItems:
                 break
             self._indents.pop()
             self._inner_paragraph = self.paragraph
+        if not _QUOTE_MARKER_RE.match(text, self.content):
+            self._quote = _QuoteInItem()
         return self.content
 
     def enter(self, line: str) -> int:
@@ -232,14 +235,16 @@ class _ListItems:
         if self._empty:
             self._indents.pop()
         self._empty = self.paragraph = self._inner_paragraph = False
+        self._quote = _QuoteInItem()
 
     def read(self, content: str) -> None:
         """Note whether the paragraph starts, goes on or ends with the content of a line."""
         self._plain = _is_plain_text(content, self._plain if self.paragraph else None)
-        self.paragraph = bool(content.strip()) and _continues_paragraph(content, self.paragraph)
-        self._inner_paragraph = self.paragraph and (
-            self._inner_paragraph or _QUOTE_MARKER_RE.match(content) is not None
-        )
+        text = self._quote.text(content)
+        quoted = text != content
+        above = self._inner_paragraph if quoted else self.paragraph
+        self.paragraph = bool(text.strip()) and _continues_paragraph(text, above)
+        self._inner_paragraph = self.paragraph and (self._inner_paragraph or quoted)
 
 
 class _FenceTracker:
@@ -276,6 +281,23 @@ class _FenceTracker:
     def is_open(self) -> bool:
         """Return whether the next line continues a fenced block."""
         return bool(self._marker)
+
+
+class _QuoteInItem:
+    """Follow a quote in a list item, to tell its paragraphs from its fenced code."""
+
+    def __init__(self) -> None:
+        self._fence = _FenceTracker()
+
+    def text(self, content: str) -> str:
+        """Return a line without its quote markers. A line of fenced code has no text."""
+        end = 0
+        while marker := _QUOTE_MARKER_RE.match(content, end):
+            end = marker.end()
+        if not end:
+            self._fence = _FenceTracker()
+            return content
+        return "" if self._fence.covers(content[end:]) else content[end:]
 
 
 def _reference_label(label: str) -> str:
@@ -389,6 +411,7 @@ def _anchor_lines(
     plain: dict[int, bool] = {}
     reference_only: set[int] = set()
     empty_items: dict[int, int] = {}
+    quote = _QuoteInItem()
     attribute_quote: str | None = None
     attribute_depth = 0
     attribute_indent = 0
@@ -402,6 +425,8 @@ def _anchor_lines(
         while marker := _QUOTE_MARKER_RE.match(quoted, offsets[-1]):
             offsets.append(marker.end())
         depth = len(offsets) - 1
+        # Only a line that is read to its end goes on with the quote above it.
+        quote_above, quote = quote, _QuoteInItem()
         relative = quoted[offsets[-1] :].expandtabs(4)
         indent = len(relative) - len(relative.lstrip(" "))
         for previous_depth in list(list_indents):
@@ -562,20 +587,22 @@ def _anchor_lines(
             raw_indent = container
         content = relative[container:]
         myst = _MYST_TARGET_RE.match(content) or _MYST_DIRECTIVE_RE.match(content)
+        quote = quote_above
+        text = quote.text(content)
         if (
-            not content.strip()
+            not text.strip()
             or opening
-            or _HTML_TAG_START_RE.match(content)
-            or _COMMENT_BLOCK_RE.match(content)
-            or _HEADING_RE.match(content)
+            or _HTML_TAG_START_RE.match(text)
+            or _COMMENT_BLOCK_RE.match(text)
+            or _HEADING_RE.match(text)
             # A reference-only paragraph has no text for a setext underline.
-            or (_SETEXT_RE.match(content) and depth in paragraphs and depth not in reference_only)
-            or _THEMATIC_BREAK_RE.match(content)
+            or (_SETEXT_RE.match(text) and depth in paragraphs and depth not in reference_only)
+            or _THEMATIC_BREAK_RE.match(text)
         ):
             paragraphs.discard(depth)
             reference_only.discard(depth)
         elif indent - container < 4 or depth in paragraphs:
-            if _REFERENCE_DEF_RE.match(content) and (
+            if _REFERENCE_DEF_RE.match(text) and (
                 depth not in paragraphs or depth in reference_only
             ):
                 reference_only.add(depth)
