@@ -1471,6 +1471,7 @@ Text {count} [x](./expression.md) `{` [x](./code.md) \\{ [x](./escaped.md) } {"}
         "> ~~~js\n> {\n> ~~~\n",
         "- > ~~~js\n  > {\n  > ~~~\n",
         "> > ```js\n> > {\n",
+        '> ~~~mdx\n> { "[x](./code.md)" }\n> ~~~\n',
         '<Card title="[x](./code.md)" />',
         "<Card\n  title='{ [x](./code.md)\n  [x][ref]'\n/>\n\n[ref]: ./code.md\n",
     ],
@@ -1503,6 +1504,12 @@ Text {/* #text */} {#attribute}
 Underlined {/* #under */}
 ---
 
+- > Underlined in a quote {/* #both */}
+  > ---
+
+Not underlined {/* #rule */}
+> ---
+
 {
 /* #lines */
 }
@@ -1510,9 +1517,9 @@ Underlined {/* #under */}
 [x](./after.md)
 """
     text = without_mdx_code(page)
-    assert extract_anchors(text) >= {"list", "quote", "under"}
-    assert not extract_anchors(text) & {"note", "text", "attribute", "lines"}
-    assert [link.line_number for link in extract_links(Path("page.mdx"), text)] == [15]
+    assert extract_anchors(text) >= {"list", "quote", "under", "both"}
+    assert not extract_anchors(text) & {"note", "text", "attribute", "lines", "rule"}
+    assert [link.line_number for link in extract_links(Path("page.mdx"), text)] == [21]
 
 
 def test_unfinished_mdx_takes_linear_time() -> None:

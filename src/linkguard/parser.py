@@ -433,6 +433,10 @@ def _javascript_end(text: str, start: int, *, statement: bool, tries: int) -> in
     return len(text) if statement and depth <= 0 else None
 
 
+def _quote_depth(line: str) -> int:
+    return line[: len(line) - len(line.lstrip("> \t"))].count(">")
+
+
 def without_mdx_code(markdown_text: str) -> str:
     """Return an MDX page as Markdown, without what it runs as JavaScript.
 
@@ -501,12 +505,18 @@ def without_mdx_code(markdown_text: str) -> str:
                 items.read(content[container:])
             unquoted = quote.text(content[container:])
             if content.strip() and not unquoted.strip():
-                # Code in a fence of the quote, or an empty line of it.
-                result.append(line)
+                # Code in a fence of the quote, which extract_links would read, or an empty line.
+                result.append("\n" * line.count("\n"))
                 position = line_end
                 continue
             next_line = text[line_end : text.find("\n", line_end) + 1 or len(text)]
-            in_heading = bool(_HEADING_RE.match(unquoted) or _SETEXT_RE.match(next_line))
+            in_heading = bool(
+                _HEADING_RE.match(unquoted)
+                or (
+                    _SETEXT_RE.match(next_line.lstrip("> \t"))
+                    and _quote_depth(next_line) == _quote_depth(content[container:])
+                )
+            )
             start = len(line) - len(line.lstrip(" \t"))
             result.append(line[:start])
             position = line_end - len(line) + start
