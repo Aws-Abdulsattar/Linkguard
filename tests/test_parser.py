@@ -1476,6 +1476,8 @@ Text {count} [x](./expression.md) `{` [x](./code.md) \\{ [x](./escaped.md) } {"}
         "{ `{\n\n[x](./code.md)` }",
         "{ <p>the ` key, [x](./code.md)</p> }",
         "{ <a href='https://x.y'>/{a}/ [x](./code.md)</a> }",
+        "{ // don't {\n <A.b c={ `}` } d='\\'>{/* } */}<b title=\"/>\" />` [x](./code.md)</A.b> }",
+        "{ [<>{ `${ <i>}</i> }` } ` [x](./code.md)</>, a < b, /`/] }",
         "> ~~~js\n> {\n> ~~~\n",
         "- > ~~~js\n  > {\n  > ~~~\n",
         "> > ```js\n> > {\n",
@@ -1499,6 +1501,12 @@ def test_mdx_code_and_attributes_hide_no_link_and_hold_none(code: str) -> None:
     assert [(link.target, link.line_number) for link in links] == [
         ("./after.md", page[: page.index("./after")].count("\n") + 1)
     ]
+
+
+def test_a_backtick_in_the_text_of_an_mdx_tag_starts_no_template() -> None:
+    page = "{<p>Press the ` key.</p>}\n\n[x](./after.md)\n\n{`value`}\n"
+    links = extract_links(Path("page.mdx"), without_mdx_code(page))
+    assert [link.target for link in links] == ["./after.md"]
 
 
 def test_mdx_links_in_attributes_are_read() -> None:
@@ -1578,6 +1586,8 @@ def test_unfinished_mdx_takes_linear_time() -> None:
         "{`" + "\\`" * 50_000,
         "{'" + "\\'" * 50_000,
         "{`${" * 20_000,
+        "{<a>" * 20_000,
+        "{(/*;*/" * 10_000,
     ):
         without_mdx_code(text)
     assert time.perf_counter() - start < 10

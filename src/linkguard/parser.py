@@ -99,23 +99,35 @@ _SNIPPET_RE = re.compile(
 )
 _SNIPPET_SECTION_RE = re.compile(r"[a-zA-Z][-_0-9a-zA-Z]*")
 
-# MDX: an import or export at the start of a line, and what a brace inside JavaScript can't open
-# or close: a comment, a string or a regular expression, which follows an operator where a division
-# can't. An apostrophe in the text of a tag has no partner on its line. The limits keep a slash or
-# bracket without a partner from reading the rest of a long line again each.
+# MDX: an import or export at the start of a line, the explicit id of a heading, and a heading that
+# is indented too far for Markdown.
 _MDX_ESM_RE = re.compile(r"(?:import|export)\b(?=[ \t{*\"'])")
 _MDX_HEADING_RE = re.compile(r"[ \t]{4,}#{1,6}[ \t]")
 _MDX_HEADING_ID_RE = re.compile(
     r"\{[ \t]*(?:/\*[ \t]*#([A-Za-z0-9_.:-]+)[ \t]*\*/|#([A-Za-z0-9_.:-]+))[ \t]*\}"
 )
-_JAVASCRIPT_RE = re.compile(
-    r"""/\*(?:(?!\*/).)*+(?:\*/)?|(?<!:)//[^\n]*|"(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|\\["'\\]"""
-    r"""|(?:(?<=[({\[,;=:!&|?])|(?<==>)|(?<=\breturn))\s*+"""
-    r"""/(?!\*)(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}+\]|[^/\\\[\n]){1,200}+/"""
-    r"""|(?P<open>[{(\[])|(?P<close>[})\]])|(?P<tick>`)|(?P<blank>\n(?=[ \t]*(?:\n|\Z)))""",
-    re.DOTALL,
-)
-_TEMPLATE_RE = re.compile(r"\\.|(?P<tick>`)|(?P<open>\$\{)", re.DOTALL)
+# What opens and closes in each part of a JavaScript expression. A group has the name of the part it
+# opens. A comment, a string or a regular expression is read as one, so that nothing in it does.
+_COMMENT = r"//[^\n]*+\n?|/\*(?:(?!\*/).)*+(?:\*/)?"
+_JAVASCRIPT_RES = {
+    "script": re.compile(
+        # A regular expression or a tag stands where a division or a comparison can't. The limits
+        # keep a slash or bracket without a partner from reading the rest of a long line again each.
+        r"(?:(?:(?<=[({\[,=:!&|?])|(?<==>)|(?<=\breturn)|(?<=\bdefault))(?:\s|" + _COMMENT + r")*+"
+        r"|(?<=;)\s?+)(?:(?P<tag><)(?=[\w$>])"
+        r"|/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}+\]|[^/\\\[\n]){1,200}+/)|"
+        + _COMMENT
+        + r"""|"(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|\\."""
+        r"|(?P<script>[{(\[])|(?P<close>[})\]])|(?P<template>`)|(?P<blank>^[ \t]*+\n)",
+        re.DOTALL | re.MULTILINE,
+    ),
+    "template": re.compile(r"\\.|(?P<close>`)|(?P<script>\$\{)", re.DOTALL),
+    "tag": re.compile(
+        r""""[^"]*"|'[^']*'|""" + _COMMENT + r"|(?P<script>\{)|(?P<close>/\s*+>)|(?P<text>>)",
+        re.DOTALL,
+    ),
+    "text": re.compile(r"(?P<script>\{)|(?P<close></[^<>]*+>)|(?P<tag><)"),
+}
 # What starts a code span, an expression or a tag, and an escape or an attribute, where a brace is
 # text.
 _MDX_TOKEN_RE = re.compile(r"\\.|=|`++|\{|<(?=[a-zA-Z])|>")
@@ -423,45 +435,24 @@ def _javascript_end(text: str, start: int, *, statement: bool, tries: int) -> in
     """
     if tries >= _MAX_UNCLOSED:
         return None
-    depth = 0
-    in_template = False
-    # The depth around each ${ that is open. Its template goes on after the brace that closes it.
-    outer: list[int] = []
-    # Where the outermost template started, with the depth there: one that never ends is no
-    # template, but a backtick in the text of a tag.
-    template: tuple[int, int] | None = None
-    ticks = True
+    parts = ["script"]
     position = start
-    while True:
-        token = (_TEMPLATE_RE if in_template else _JAVASCRIPT_RE).search(text, position)
-        if not token:
-            if template is None:
-                return len(text) if statement and depth <= 0 else None
-            position, depth = template
-            in_template = ticks = False
-            outer = []
-            template = None
-            continue
+    while token := _JAVASCRIPT_RES[parts[-1]].search(text, position):
         position = token.end()
         kind = token.lastgroup
-        if kind == "tick" and ticks:
-            in_template = not in_template
-            if not outer:
-                template = (position, depth) if in_template else None
-        elif kind == "open":
-            if in_template:
-                outer.append(depth)
-                in_template = False
-            depth += 1
+        if kind == "blank":
+            if statement and len(parts) == 1:
+                return token.start()
         elif kind == "close":
-            depth -= 1
-            if outer and depth == outer[-1]:
-                outer.pop()
-                in_template = True
-            elif depth == 0 and not statement:
+            if len(parts) > 1:
+                parts.pop()
+            if len(parts) == 1 and not statement:
                 return position
-        elif kind == "blank" and depth <= 0 and statement:
-            return token.start()
+        elif kind == "text":
+            parts[-1] = kind
+        elif kind:
+            parts.append(kind)
+    return len(text) if statement and len(parts) == 1 else None
 
 
 def _quote_depth(line: str) -> int:
