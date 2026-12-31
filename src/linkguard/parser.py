@@ -54,7 +54,7 @@ _SETEXT_RE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 # The info string after a backtick fence cannot hold a backtick: "```code```" is inline code.
 # Colons fence code only in a MyST directive such as ":::{code-block}"; a bare ":::" can close it.
 _FENCE_RE = re.compile(
-    r"^\s*(?P<marker>`{3,}(?!.*`)|~{3,}|:{3,}(?=\s*(?:\{(?:source)?code|$)))(?P<info>.*)$"
+    r"^\s*(?P<marker>`{3,}(?!.*`)|~{3,}|:{3,}(?=\s*(?:\{(?:source)?code[^}\s]*\}|$)))(?P<info>.*)$"
 )
 # A code span ends at the next run of as many backticks as it started with. Escapes and runs that
 # open no span match too, without "span", so that a search never starts in the middle of one.
@@ -98,20 +98,34 @@ _REFERENCE_DEF_RE = re.compile(
 _REFERENCE_USE_RE = re.compile(rf"!?(\[({_LINK_LABEL})\])(\[({_LINK_LABEL})\])?")
 
 
+# A real page nests a few directives. The limit keeps thousands of open ones from being read
+# again at each level.
+_MAX_DIRECTIVE_DEPTH = 20
+
+
+def _fence_opening(line: str, container: int = 0) -> re.Match[str] | None:
+    """Match the line that opens a fence. Four spaces into its container a colon fence is code."""
+    match = _FENCE_RE.match(line)
+    if match and match["marker"][0] == ":":
+        text = line.expandtabs(4)
+        if not match["info"].strip() or len(text) - len(text.lstrip(" ")) - container >= 4:
+            return None
+    return match
+
+
 class _FenceTracker:
     """Follow fenced code blocks line by line, by the CommonMark rules."""
 
     def __init__(self) -> None:
         self._marker = ""
 
-    def covers(self, line: str) -> bool:
+    def covers(self, line: str, container: int = 0) -> bool:
         """Return whether a line belongs to a fenced block, its fence lines included."""
-        match = _FENCE_RE.match(line)
         if not self._marker:
-            if match is None or (match["marker"][0] == ":" and not match["info"].strip()):
-                return False
-            self._marker = match["marker"]
-            return True
+            opening = _fence_opening(line, container)
+            self._marker = opening["marker"] if opening else ""
+            return self.is_open
+        match = _FENCE_RE.match(line)
         # Only the same character closes a fence, at least as often and with nothing after it.
         if match and match["marker"].startswith(self._marker) and not match["info"].strip():
             self._marker = ""
@@ -328,16 +342,16 @@ def _anchor_lines(
                     reference_only.discard(level)
         candidate = quoted[offsets[fence_depth] :]
         was_open = fence.is_open
+        container = (list_indents.get(fence_depth) or [0])[-1]
         if fence_depth and candidate.startswith("    "):
             covered = fence.is_open
         else:
-            covered = fence.covers(candidate)
+            covered = fence.covers(candidate, container)
         if covered:
             paragraphs.discard(depth)
             reference_only.discard(depth)
             text = candidate.expandtabs(4)
             if not was_open:
-                container = (list_indents.get(fence_depth) or [0])[-1]
                 directive = _MYST_DIRECTIVE_RE.match(text)
                 directive_indent = len(text) - len(text.lstrip(" "))
                 if directive and directive_indent - container < 4:
@@ -393,11 +407,7 @@ def _anchor_lines(
             raw_depth = depth
             raw_indent = container
         content = relative[container:]
-        myst_sample = (
-            indent - container >= 4
-            and depth not in paragraphs
-            and (_MYST_TARGET_RE.match(content) or _MYST_DIRECTIVE_RE.match(content))
-        )
+        myst = _MYST_TARGET_RE.match(content) or _MYST_DIRECTIVE_RE.match(content)
         if (
             not content.strip()
             or opening
@@ -433,8 +443,9 @@ def _anchor_lines(
             comment_depth = depth
             yield "", ""
             continue
-        if myst_sample:
-            yield line, ""
+        if myst:
+            # Four spaces into its container this is code, or the paragraph above goes on.
+            yield line, content if indent - container < 4 else ""
             continue
         yield line, quoted[offsets[-1] :] if depth else line
 
@@ -509,13 +520,15 @@ def extract_anchors(markdown_text: str) -> set[str]:
         parser.close()
         anchors.update(parser.anchors)
 
-    # The list grows while it is read: the body of a directive can hold other directives.
-    for body in directive_bodies:
-        in_options = True
-        for _, content in _anchor_lines(body, directive_bodies):
-            label, in_options = _myst_label(content or "", in_options)
-            if label:
-                anchors.add(label)
+    for _ in range(_MAX_DIRECTIVE_DEPTH):
+        nested: list[list[str]] = []
+        for body in directive_bodies:
+            in_options = True
+            for _, content in _anchor_lines(body, nested):
+                label, in_options = _myst_label(content or "", in_options)
+                if label:
+                    anchors.add(label)
+        directive_bodies = nested
     return anchors
 
 
@@ -593,7 +606,7 @@ def _anchor_block_start(content: str) -> bool:
     return bool(
         _HEADING_RE.match(content)
         or _THEMATIC_BREAK_RE.match(content)
-        or _FENCE_RE.match(content)
+        or _fence_opening(content)
         or _QUOTE_MARKER_RE.match(content)
         or _RAW_TEXT_OPEN_RE.match(content)
         or _HTML_TAG_START_RE.match(content)

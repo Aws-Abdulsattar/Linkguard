@@ -1091,7 +1091,23 @@ def test_links_in_a_colon_fenced_code_directive_are_code() -> None:
             "    ```{figure} a.png\n    :name: fig-1\n    ```\n\n        (shown)=\n",
             {"note-1", "real", "fig-1"},
         ),
+        (
+            "- (in-item)=\n  # H\n1. ```{figure} a.png\n   :name: fig-2\n   ```",
+            {"in-item", "h", "fig-2"},
+        ),
+        ("Text\n    (continued)=", set()),
+        # What opens no code directive hides nothing after it.
+        ("    :::{code-block} md\n    (shown)=\n\n# After", {"after"}),
+        (":::{code-block\n# After", {"after"}),
+        ("- item\n:::\n  <pre>\n# After", {"after"}),
     ],
 )
 def test_myst_targets_and_directive_names_are_anchors(markdown: str, expected: set[str]) -> None:
     assert extract_anchors(markdown) == expected
+
+
+def test_deeply_nested_myst_directives_take_linear_time() -> None:
+    markdown = "(first)=\n" + "```{note}\n" * 20_000
+    start = time.perf_counter()
+    assert extract_anchors(markdown) == {"first"}
+    assert time.perf_counter() - start < 2
