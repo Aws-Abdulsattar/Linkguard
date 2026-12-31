@@ -302,10 +302,14 @@ def _is_page_of(config: Path | None, page_folder: Path) -> bool:
 
 def _check_mdbook_include(link: LinkRef, root: Path) -> CheckResult:
     """Verify a file that mdBook includes, whose path is relative to the page."""
-    if ".." in link.target.split("/"):
+    if os.path.isabs(link.target):
+        repository = _repository_root(Path(os.path.abspath(link.source_file.parent)))
+        inside = not repository or Path(os.path.abspath(link.target)).is_relative_to(repository)
+        outside = None if inside else _outside_repository(link, link.target)
+    else:
         outside = _check_outside_repository(link, link.target, root, on_github=False)
-        if outside is not None:
-            return outside
+    if outside is not None:
+        return outside
     path = link.source_file.parent / link.target
     if os.path.isfile(path):
         return CheckResult(link=link, status=LinkStatus.OK)
