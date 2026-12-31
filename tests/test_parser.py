@@ -801,6 +801,9 @@ def test_a_fence_in_a_list_item_ends_there(fenced: list[str]) -> None:
         ["- <!--", "  -->", "", "    [seen](seen.md)"],
         ["- <!--", "  comment", "  --> text", "", "    [seen](seen.md)"],
         ["-", "    [seen](seen.md)"],
+        ["- ~~~", "  ~~~", "text", "    ~~~", "[seen](seen.md)"],
+        ["text", "    <!-- comment --> ~~~", "    ~~~", "[seen](seen.md)"],
+        ["- text", "      ~~~", "  [seen](seen.md)"],
     ],
     ids=[
         "indented code",
@@ -813,6 +816,9 @@ def test_a_fence_in_a_list_item_ends_there(fenced: list[str]) -> None:
         "comment on two lines",
         "comment on three lines",
         "bare marker",
+        "below a line of text",
+        "below a comment in a line of text",
+        "below a line of text in a list",
     ],
 )
 def test_a_line_that_opens_no_list_fence_hides_nothing(lines: list[str]) -> None:
@@ -826,6 +832,18 @@ def test_a_blank_line_ends_an_empty_list_item() -> None:
     links, anchors = _links_and_anchors(*fenced, "", "[seen](seen.md)", "# Seen")
     assert links == [(8, "seen.md")]
     assert anchors == {"seen"}
+
+
+@pytest.mark.parametrize(
+    "above",
+    [["!!! note"], ["??? note", "    text"], ['=== "Tab"'], ["Term", ":   text"], ["[^1]: text"]],
+    ids=["admonition", "text in an admonition", "tab", "definition", "footnote"],
+)
+def test_a_fence_four_spaces_in_a_block_hides_its_lines(above: list[str]) -> None:
+    lines = [*above, "    ~~~", *(f"    {line}" for line in HIDDEN), "    ~~~"]
+    links, anchors = _links_and_anchors(*lines, "", "[seen](seen.md)", "", "# Seen")
+    assert links == [(len(lines) + 2, "seen.md")]
+    assert anchors - {"fn:1"} == {"seen"}
 
 
 def test_a_dash_below_a_line_of_text_opens_no_list_item() -> None:

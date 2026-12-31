@@ -111,6 +111,11 @@ _DOCUTILS_LETTERS = str.maketrans(
 _MAX_DIRECTIVE_DEPTH = 20
 
 
+# What can hold a fence four spaces in without a blank line: MkDocs admonitions and tabs,
+# definitions, footnotes, HTML and quotes.
+_FENCE_HOLDER_RE = re.compile(r" {0,3}(?:!!!|\?\?\?|===[!+]? |: |\[\^[^\]]+\]:|[<>])")
+
+
 def _indent(line: str) -> int:
     text = line.expandtabs(4)
     return len(text) - len(text.lstrip(" "))
@@ -154,6 +159,14 @@ def _continues_paragraph(content: str, paragraph: bool) -> bool:
     )
 
 
+def _is_plain_text(content: str, above: bool | None) -> bool:
+    """Return whether no fence can open four spaces in below a line, given the same of the
+    paragraph above it, if there is one."""
+    if _FENCE_HOLDER_RE.match(content):
+        return False
+    return _indent(content) < 4 if above is None else above
+
+
 def _open_list_items(line: str, container: int, list_indents: list[int], paragraph: bool) -> int:
     """Add the list items that a line opens, and return the indentation of its content."""
     breaks = _thematic_suffix_range(line) or (0, -1)
@@ -177,6 +190,7 @@ class _ListItems:
         # The paragraph is in a quote or in a list item that was left. Any list item can follow it.
         self._inner_paragraph = False
         self._empty = False
+        self._plain = False
         self.paragraph = False
         # The line is less indented than its item, but goes on with the item's paragraph.
         self.lazy = False
@@ -185,6 +199,10 @@ class _ListItems:
     def content(self) -> int:
         """Return the content indentation of the innermost open item."""
         return self._indents[-1] if self._indents else 0
+
+    def continues_plain_text(self, line: str) -> bool:
+        """Return whether a line is too deep to open a fence below the paragraph's text."""
+        return self.paragraph and self._plain and _indent(line) - self.content >= 4
 
     def leave(self, line: str) -> int:
         """Close the items that a line is outside of, and return the content indentation left."""
@@ -217,6 +235,7 @@ class _ListItems:
 
     def read(self, content: str) -> None:
         """Note whether the paragraph starts, goes on or ends with the content of a line."""
+        self._plain = _is_plain_text(content, self._plain if self.paragraph else None)
         self.paragraph = bool(content.strip()) and _continues_paragraph(content, self.paragraph)
         self._inner_paragraph = self.paragraph and (
             self._inner_paragraph or _QUOTE_MARKER_RE.match(content) is not None
@@ -367,6 +386,7 @@ def _anchor_lines(
     raw_indent = 0
     list_indents: dict[int, list[int]] = {}
     paragraphs: set[int] = set()
+    plain: dict[int, bool] = {}
     reference_only: set[int] = set()
     empty_items: dict[int, int] = {}
     attribute_quote: str | None = None
@@ -468,8 +488,9 @@ def _anchor_lines(
         candidate = quoted[offsets[fence_depth] :]
         was_open = fence.is_open
         container = (list_indents.get(fence_depth) or [0])[-1]
-        if fence_depth and candidate.startswith("    "):
-            covered = fence.is_open
+        continues = depth in paragraphs and plain.get(depth) and indent - container >= 4
+        if (fence_depth and candidate.startswith("    ")) or (continues and not was_open):
+            covered = was_open
         else:
             covered = fence.covers(candidate, container)
         if covered:
@@ -560,6 +581,7 @@ def _anchor_lines(
                 reference_only.add(depth)
             else:
                 reference_only.discard(depth)
+            plain[depth] = _is_plain_text(content, plain[depth] if depth in paragraphs else None)
             paragraphs.add(depth)
         tag = _HTML_TAG_START_RE.match(relative, container)
         if (
@@ -692,7 +714,12 @@ def _strip_html_comments(markdown_text: str) -> str:
                 if not items.lazy:
                     container = items.enter(expanded)
                     content = _blank_before(expanded, container)
-                code = items.lazy or container > outer and _indent(expanded[container:]) >= 4
+                code = (
+                    items.lazy
+                    or items.continues_plain_text(line)
+                    or container > outer
+                    and _indent(expanded[container:]) >= 4
+                )
             if not code and fence.covers(content, container):
                 items.read("")
                 out_lines.append(line)
@@ -802,7 +829,9 @@ def _link_content_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
             continue
         if _indent(line) - container >= 4 and not items.paragraph:
             continue
-        if fence.covers(_blank_before(expanded, container), container):
+        if not items.continues_plain_text(line) and fence.covers(
+            _blank_before(expanded, container), container
+        ):
             items.read("")
             continue
         item = items.enter(expanded)
