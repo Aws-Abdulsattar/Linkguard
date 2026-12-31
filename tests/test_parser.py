@@ -1031,6 +1031,11 @@ def test_links_to_template_expressions_are_skipped() -> None:
     assert targets == ["missing.md", "other.md", "{one}.md"]
 
 
+def test_links_in_a_colon_fenced_code_directive_are_code() -> None:
+    markdown = ":::{note}\n[a](a.md)\n:::\n:::{code-block} md\n[b](b.md)\n:::\n[c](c.md)\n"
+    assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["a.md", "c.md"]
+
+
 @pytest.mark.parametrize(
     ("markdown", "expected"),
     [
@@ -1068,6 +1073,24 @@ def test_links_to_template_expressions_are_skipped() -> None:
             set(),
         ),
         ("<!--\n(hidden)=\n:::{note}\n:name: hidden-too\n:::\n-->", set()),
+        ("````{note}\n```text\n(shown)=\n```\n(real)=\n````", {"real"}),
+        (
+            "````{note}\n```{code-block} md\n:name: listing\n\n(shown)=\n:name: shown\n```\n````",
+            {"listing"},
+        ),
+        ("````{note}\n\n<!--\n(hidden)=\n-->\n(real)=\n````", {"real"}),
+        (
+            ":::{code-block} text\n:name: listing\n\n(shown)=\n# Shown\n:::\n(real)=\n# End",
+            {"listing", "real", "end"},
+        ),
+        ("    :::{note}\n    :name: shown\n    :::", set()),
+        ("    ```{note}\n    :name: shown\n    ```", set()),
+        # The indentation of code counts from the list item, not from the start of the line.
+        (
+            "10. Item\n\n    :::{note}\n    :name: note-1\n    :::\n\n    (real)=\n\n"
+            "    ```{figure} a.png\n    :name: fig-1\n    ```\n\n        (shown)=\n",
+            {"note-1", "real", "fig-1"},
+        ),
     ],
 )
 def test_myst_targets_and_directive_names_are_anchors(markdown: str, expected: set[str]) -> None:

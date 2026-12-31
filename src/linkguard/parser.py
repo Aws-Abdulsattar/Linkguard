@@ -52,7 +52,10 @@ _RAW_TEXT_CLOSE_RE = re.compile(r"</(?:script|style|pre|textarea)>", re.IGNORECA
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _SETEXT_RE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 # The info string after a backtick fence cannot hold a backtick: "```code```" is inline code.
-_FENCE_RE = re.compile(r"^\s*(?P<marker>`{3,}(?!.*`)|~{3,})(?P<info>.*)$")
+# Colons fence code only in a MyST directive such as ":::{code-block}"; a bare ":::" can close it.
+_FENCE_RE = re.compile(
+    r"^\s*(?P<marker>`{3,}(?!.*`)|~{3,}|:{3,}(?=\s*(?:\{(?:source)?code|$)))(?P<info>.*)$"
+)
 # A code span ends at the next run of as many backticks as it started with. Escapes and runs that
 # open no span match too, without "span", so that a search never starts in the middle of one.
 # Possessive, so a run without a partner is passed over once instead of once per character.
@@ -76,7 +79,7 @@ _ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
 _FOOTNOTE_DEF_RE = re.compile(r"^\s{0,3}\[\^([^\]]+)\]:")
 # MyST: "(label)=" on a line of its own, and the option ":name: label" of a directive, such as
 # "```{figure} image.png" or ":::{note}". The options are the lines right after its opening.
-_MYST_TARGET_RE = re.compile(r"^\s{0,3}\((?P<label>.+)\)=\s*$")
+_MYST_TARGET_RE = re.compile(r"^\s*\((?P<label>.+)\)=\s*$")
 _MYST_DIRECTIVE_RE = re.compile(r"^\s*(?:`{3,}|~{3,}|:{3,})\s*\{(?P<name>[a-zA-Z][\w:+.-]*)\}")
 _MYST_OPTION_RE = re.compile(
     r"""^\s*:(?!::)(?:name:\s*(?P<quote>["']?)(?P<label>\S.*?)(?P=quote)\s*$)?"""
@@ -105,9 +108,10 @@ class _FenceTracker:
         """Return whether a line belongs to a fenced block, its fence lines included."""
         match = _FENCE_RE.match(line)
         if not self._marker:
-            if match:
-                self._marker = match["marker"]
-            return match is not None
+            if match is None or (match["marker"][0] == ":" and not match["info"].strip()):
+                return False
+            self._marker = match["marker"]
+            return True
         # Only the same character closes a fence, at least as often and with nothing after it.
         if match and match["marker"].startswith(self._marker) and not match["info"].strip():
             self._marker = ""
@@ -208,15 +212,20 @@ def _tag_quote(text: str, quote: str = "") -> str | None:
     return quote
 
 
-def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
+def _anchor_lines(
+    lines: Iterable[str], directive_bodies: list[list[str]]
+) -> Iterator[tuple[str, str | None]]:
     """Yield raw lines and their blockquote content; blank fenced lines separate headings.
 
-    The raw line is blank for all of a fenced block, and the content for all but MyST markup.
-    Content is None for raw HTML, where only HTML anchors count.
+    Content is None for raw HTML, where only HTML anchors count, and blank for MyST markup
+    in indented code.
+    The body of each fenced MyST directive is added to directive_bodies: all of it where it is
+    Markdown, and only the options of a code directive.
     """
     fence = _FenceTracker()
     fence_depth = 0
-    myst_markup: tuple[re.Pattern[str], ...] = ()
+    directive: re.Match[str] | None = None
+    directive_indent = 0
     comment_depth: int | None = None
     raw_depth: int | None = None
     raw_indent = 0
@@ -326,18 +335,24 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
         if covered:
             paragraphs.discard(depth)
             reference_only.discard(depth)
-            if was_open:
-                shown = any(pattern.match(candidate) for pattern in myst_markup)
-            else:
-                shown = directive = _MYST_DIRECTIVE_RE.match(candidate)
-                if directive is None:
-                    myst_markup = ()
-                elif directive["name"].startswith(("code", "sourcecode")):
-                    myst_markup = (_MYST_OPTION_RE,)
+            text = candidate.expandtabs(4)
+            if not was_open:
+                container = (list_indents.get(fence_depth) or [0])[-1]
+                directive = _MYST_DIRECTIVE_RE.match(text)
+                directive_indent = len(text) - len(text.lstrip(" "))
+                if directive and directive_indent - container < 4:
+                    directive_bodies.append([])
                 else:
-                    # The body is Markdown and can hold other directives.
-                    myst_markup = (_MYST_OPTION_RE, _MYST_DIRECTIVE_RE, _MYST_TARGET_RE)
-            yield "", candidate if shown else ""
+                    directive = None
+            elif directive and fence.is_open:
+                body_line = text[min(directive_indent, len(text) - len(text.lstrip(" "))) :]
+                if directive["name"].startswith(("code", "sourcecode")) and not (
+                    _MYST_OPTION_RE.match(body_line)
+                ):
+                    directive = None
+                else:
+                    directive_bodies[-1].append(body_line)
+            yield "", ""
             continue
         indents = list_indents.setdefault(depth, [])
         if lazy:
@@ -378,6 +393,11 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
             raw_depth = depth
             raw_indent = container
         content = relative[container:]
+        myst_sample = (
+            indent - container >= 4
+            and depth not in paragraphs
+            and (_MYST_TARGET_RE.match(content) or _MYST_DIRECTIVE_RE.match(content))
+        )
         if (
             not content.strip()
             or opening
@@ -413,7 +433,18 @@ def _anchor_lines(lines: Iterable[str]) -> Iterator[tuple[str, str | None]]:
             comment_depth = depth
             yield "", ""
             continue
+        if myst_sample:
+            yield line, ""
+            continue
         yield line, quoted[offsets[-1] :] if depth else line
+
+
+def _myst_label(content: str, in_options: bool) -> tuple[str | None, bool]:
+    """Return the label that a line declares, and whether the next line can be an option."""
+    option = _MYST_OPTION_RE.match(content) if in_options else None
+    match = option or _MYST_TARGET_RE.match(content)
+    label = match["label"].strip().lower() if match and match["label"] else None
+    return label, bool(option or _MYST_DIRECTIVE_RE.match(content))
 
 
 def extract_anchors(markdown_text: str) -> set[str]:
@@ -429,17 +460,16 @@ def extract_anchors(markdown_text: str) -> set[str]:
 
     previous = ""
     in_options = False
-    for line, content in _anchor_lines(markdown_text.splitlines()):
+    directive_bodies: list[list[str]] = []
+    for line, content in _anchor_lines(markdown_text.splitlines(), directive_bodies):
         if content is None:
             html_lines.append(line)
             previous = ""
             in_options = False
             continue
-        option = _MYST_OPTION_RE.match(content) if in_options else None
-        in_options = bool(option or _MYST_DIRECTIVE_RE.match(content))
-        myst_label = option or _MYST_TARGET_RE.match(content)
-        if myst_label and myst_label["label"]:
-            anchors.add(myst_label["label"].strip().lower())
+        label, in_options = _myst_label(content, in_options)
+        if label:
+            anchors.add(label)
             previous = ""
             continue
         anchors.update(match.group(1).lower() for match in _ATTR_ID_RE.finditer(line))
@@ -478,6 +508,14 @@ def extract_anchors(markdown_text: str) -> set[str]:
         parser.feed("\n".join(html_lines))
         parser.close()
         anchors.update(parser.anchors)
+
+    # The list grows while it is read: the body of a directive can hold other directives.
+    for body in directive_bodies:
+        in_options = True
+        for _, content in _anchor_lines(body, directive_bodies):
+            label, in_options = _myst_label(content or "", in_options)
+            if label:
+                anchors.add(label)
     return anchors
 
 
