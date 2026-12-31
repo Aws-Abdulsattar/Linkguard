@@ -597,7 +597,7 @@ def test_an_include_by_absolute_path_is_checked_only_inside_the_repository(tmp_p
         for folder in (repo, tmp_path, repo / "..")
         for name in ("inside.rs", "outside.rs")
     ]
-    (repo / "page.md").write_text("".join(f"{{{{#include {target}}}}}\n" for target in targets))
+    (repo / "page.md").write_text("".join(f'{{{{#include "{target}"}}}}\n' for target in targets))
     outside = dict.fromkeys(targets[2:], LinkStatus.REVIEW)
     assert _check(repo) == {
         targets[0]: LinkStatus.OK,
