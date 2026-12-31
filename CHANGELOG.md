@@ -9,6 +9,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Check that the files a page includes with mdBook's `{{#include}}`, `{{#rustdoc_include}}` and `{{#playground}}`, or with a MkDocs snippet (`--8<--`), exist. A snippet is `[REVIEW]` when only `base_path` can tell whether MkDocs finds it (#70).
+- Check links in `.mdx` files, without reading imports, exports and expressions in braces. A link that starts with `/` or `@site/` and matches no file is skipped as a route of the site, a missing heading anchor is `[REVIEW]`, and `{/* #id */}` sets the id of a heading. `--ignore-url '\.mdx$'` leaves these files out (#65).
 
 ### Fixed
 

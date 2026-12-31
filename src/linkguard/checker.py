@@ -20,9 +20,11 @@ from linkguard.parser import (
     extract_links,
     extract_mdbook_includes,
     extract_snippets,
+    without_mdx_code,
 )
 
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build"}
+_MARKDOWN_SUFFIXES = frozenset({".md", ".markdown", ".mdx"})
 _USER_AGENT = f"linkguard-cli/{__version__} (+https://github.com/Aws-Abdulsattar/Linkguard)"
 _MAX_HTML_BYTES = 2_000_000
 # Only the built-in types, so that the result does not depend on the machine's own list.
@@ -95,7 +97,7 @@ class _RedirectTracker(urllib.request.HTTPRedirectHandler):
 def find_markdown_files(root: Path) -> list[Path]:
     """Recursively find Markdown files under root, skipping common build/venv dirs."""
     if root.is_file():
-        return [root] if root.suffix.lower() in {".md", ".markdown"} else []
+        return [root] if root.suffix.lower() in _MARKDOWN_SUFFIXES else []
 
     files: list[Path] = []
     for path in sorted(root.rglob("*")):
@@ -105,16 +107,25 @@ def find_markdown_files(root: Path) -> list[Path]:
         relative_parts = path.relative_to(root).parts
         if any(part in _SKIP_DIRS for part in relative_parts[:-1]):
             continue
-        if path.is_file() and path.suffix.lower() in {".md", ".markdown"}:
+        if path.is_file() and path.suffix.lower() in _MARKDOWN_SUFFIXES:
             files.append(path)
     return files
+
+
+def _is_mdx(path: Path) -> bool:
+    return path.suffix.lower() == ".mdx"
+
+
+def _read_page(path: Path) -> str:
+    """Return the Markdown of a page, without the JavaScript that MDX runs in it."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return without_mdx_code(text) if _is_mdx(path) else text
 
 
 def _get_anchors(file_path: Path, cache: dict[Path, set[str]]) -> set[str]:
     resolved = file_path.resolve()
     if resolved not in cache:
-        text = resolved.read_text(encoding="utf-8", errors="replace")
-        cache[resolved] = extract_anchors(text)
+        cache[resolved] = extract_anchors(_read_page(resolved))
     return cache[resolved]
 
 
@@ -122,18 +133,22 @@ def _markdown_source(route: Path) -> Path | None:
     """Find the Markdown file behind a rendered route (``guide`` or ``guide.html``)."""
     media_type = _MEDIA_TYPES.guess_type(route.name)[0]
     is_asset = media_type is not None and not media_type.startswith(_PAGE_TYPES)
-    if is_asset or route.suffix.lower() in {".md", ".markdown"}:
+    if is_asset or route.suffix.lower() in _MARKDOWN_SUFFIXES:
         return None
-    source = route.with_suffix(".md") if route.suffix.lower() == ".html" else Path(f"{route}.md")
-    # Path.is_file() raises before Python 3.14 when ".md" makes the name too long.
-    return source if os.path.isfile(source) else None
+    page = route.with_suffix("") if route.suffix.lower() == ".html" else route
+    return _page_file(page)
+
+
+def _page_file(page: Path) -> Path | None:
+    """Return the Markdown file with this name, as Markdown or as MDX."""
+    # Path.is_file() raises before Python 3.14 when the suffix makes the name too long.
+    return next((Path(f"{page}{s}") for s in (".md", ".mdx") if os.path.isfile(f"{page}{s}")), None)
 
 
 def _folder_index(folder: Path) -> Path | None:
-    """Find the ``index.md`` whose headings an anchor on a link to a folder means."""
-    index = folder / "index.md"
-    # Path.is_file() raises before Python 3.14 for a locked folder or a name too long.
-    if not os.path.isfile(index) or os.path.isfile(f"{folder}.md"):
+    """Find the index page whose headings an anchor on a link to a folder means."""
+    index = _page_file(folder / "index")
+    if index is None or _page_file(folder):
         return None
     try:
         # GitHub shows the README for a folder.
@@ -211,6 +226,11 @@ def check_internal_link(
 
     if not target_path.exists():
         source = _markdown_source(target_path)
+        # "@site" is the folder of the site in Docusaurus.
+        if source is None and raw_path.startswith(("/", "@site/")) and _is_mdx(link.source_file):
+            return CheckResult(
+                link=link, status=LinkStatus.SKIPPED, message="Links to a route of the site"
+            )
         if source is None:
             return CheckResult(
                 link=link,
@@ -238,9 +258,16 @@ def check_internal_link(
     if anchor and target_path.is_dir():
         target_path = _folder_index(target_path) or target_path
 
-    if anchor and target_path.is_file() and target_path.suffix.lower() in {".md", ".markdown"}:
+    if anchor and target_path.is_file() and target_path.suffix.lower() in _MARKDOWN_SUFFIXES:
         anchors = _get_anchors(target_path, anchor_cache)
         if anchor.lower() not in anchors:
+            if _is_mdx(link.source_file) or _is_mdx(target_path):
+                # A component can add headings, and each site generator has its own ids.
+                return CheckResult(
+                    link=link,
+                    status=LinkStatus.REVIEW,
+                    message=f"Heading anchor #{anchor} was not found in {target_path.name}",
+                )
             return CheckResult(
                 link=link,
                 status=LinkStatus.BROKEN,
@@ -651,7 +678,7 @@ def run_checks(
     external_links: list[LinkRef] = []
 
     for md_file in md_files:
-        text = md_file.read_text(encoding="utf-8", errors="replace")
+        text = _read_page(md_file)
         anchor_cache[md_file.resolve()] = extract_anchors(text)
 
         for result in _check_transclusions(md_file, text, root):

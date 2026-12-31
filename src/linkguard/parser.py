@@ -99,6 +99,25 @@ _SNIPPET_RE = re.compile(
 )
 _SNIPPET_SECTION_RE = re.compile(r"[a-zA-Z][-_0-9a-zA-Z]*")
 
+# MDX: an import or export at the start of a line, and what a brace inside JavaScript can't open
+# or close: a comment or a string. An apostrophe in the text of a tag has no partner on its line.
+_MDX_ESM_RE = re.compile(r"(?:import|export)\b(?=[ \t{*\"'])")
+_MDX_HEADING_RE = re.compile(r"[ \t]{4,}#{1,6}[ \t]")
+_MDX_HEADING_ID_RE = re.compile(
+    r"\{\s*(?:/\*\s*#([A-Za-z0-9_.:-]+)\s*\*/|#([A-Za-z0-9_.:-]+))\s*\}"
+)
+_JAVASCRIPT_RE = re.compile(
+    r"""/\*(?:(?!\*/).)*+(?:\*/)?|(?<!:)//[^\n]*|"(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|`(?:\\.|[^`\\])*+`"""
+    r"""|(?P<open>[{(\[])|(?P<close>[})\]])|(?P<blank>\n(?=[ \t]*(?:\n|\Z)))""",
+    re.DOTALL,
+)
+# What starts a code span or an expression, and an escape or an attribute, where a brace is text.
+_MDX_TOKEN_RE = re.compile(r"""\\.|=(?:"[^"\n]*"|'[^'\n]*')|`++|\{""")
+_BLANK_LINE_RE = re.compile(r"^[ \t]*(?:\n|\Z)", re.MULTILINE)
+# A page with a brace that never closes doesn't compile. The limit keeps thousands of them from
+# reading the rest of the page again each.
+_MAX_UNCLOSED = 20
+
 # Any URI scheme (mailto:, vscode:, doi:, ...) or protocol-relative //host
 # destination can never be a repo file, so it is skipped like mailto today.
 # http(s) is the exception: those stay external and are still checked.
@@ -135,6 +154,12 @@ def _indent(line: str) -> int:
 def _blank_before(line: str, content: int) -> str:
     """Replace the list markers before the content of a line with spaces."""
     return " " * content + line[content:]
+
+
+def _dedent(line: str, columns: int) -> str:
+    """Take up to that many columns of the indentation off a line."""
+    text = line.lstrip(" \t")
+    return " " * max(_indent(line) - columns, 0) + text if columns else line
 
 
 def _fence_opening(line: str, container: int = 0) -> re.Match[str] | None:
@@ -381,6 +406,120 @@ def _blank_frontmatter(markdown_text: str) -> str:
         if line.rstrip() in ("---", "..."):
             return "\n".join([""] * (index + 1) + lines[index + 1 :])
     return markdown_text
+
+
+def _javascript_end(text: str, start: int, *, statement: bool, tries: int) -> int | None:
+    """Return where an MDX expression, or the import or export at start, ends, if it does.
+
+    A statement goes on to the first blank line outside its brackets.
+    """
+    if tries >= _MAX_UNCLOSED:
+        return None
+    depth = 0
+    for token in _JAVASCRIPT_RE.finditer(text, start):
+        if token["open"]:
+            depth += 1
+        elif token["close"]:
+            depth -= 1
+            if depth == 0 and not statement:
+                return token.end()
+        elif token["blank"] and depth <= 0 and statement:
+            return token.start()
+    return len(text) if statement and depth <= 0 else None
+
+
+def without_mdx_code(markdown_text: str) -> str:
+    """Return an MDX page as Markdown, without what it runs as JavaScript.
+
+    That is an import, an export and an expression in braces, comments included. The explicit id
+    of a heading stays, as "{#id}", and every line keeps its number.
+    """
+    text = "\n".join(_blank_frontmatter(markdown_text).splitlines())
+    fence = _FenceTracker()
+    items = _ListItems()
+    result: list[str] = []
+    position = paragraph_end = unclosed = extra = margin = 0
+    after_blank = True
+    while position < len(text):
+        line_end = text.find("\n", position) + 1 or len(text)
+        if position == 0 or text[position - 1] == "\n":
+            line = text[position:line_end]
+            if fence.left_by(line, items.content):
+                fence = _FenceTracker()
+            if not fence.is_open and after_blank and _MDX_ESM_RE.match(line):
+                end = _javascript_end(text, position, statement=True, tries=unclosed)
+                if end is None:
+                    unclosed += 1
+                    blank = _BLANK_LINE_RE.search(text, position)
+                    end = blank.start() if blank else len(text)
+                result.append("\n" * text.count("\n", position, end))
+                position = end
+                continue
+            container = items.content
+            content = line
+            if fence.is_open:
+                content = line = _dedent(line, extra)
+            elif not line.strip():
+                after_blank = True
+                items.skip_blank()
+            else:
+                after_blank = False
+                # MDX has no indented code, so that the content of a tag can be indented. Markdown
+                # would take that for code, so these lines move left together, up to the text of
+                # the list item that holds them.
+                indent = _indent(line)
+                if _MDX_HEADING_RE.match(line):
+                    # extract_anchors finds no heading this far in a list item, so the item ends.
+                    items = _ListItems()
+                    margin = 0
+                    extra = indent
+                extra = min(extra, indent - margin) if indent >= margin else 0
+                depth = indent - extra - items.leave(_dedent(line, extra))
+                if depth >= 4:
+                    margin = margin if extra else items.content
+                    extra += depth
+                content = line = _dedent(line, extra)
+                if not items.lazy:
+                    expanded = line.expandtabs(4)
+                    container = items.enter(expanded)
+                    content = _blank_before(expanded, container)
+            if not items.lazy and fence.covers(content, container):
+                items.read("")
+                result.append(line)
+                position = line_end
+                continue
+            if content.strip() and not items.lazy:
+                items.read(content[container:])
+            start = len(line) - len(line.lstrip(" \t"))
+            result.append(line[:start])
+            position = line_end - len(line) + start
+        if position >= paragraph_end:
+            blank = _BLANK_LINE_RE.search(text, position)
+            paragraph_end = blank.start() if blank else len(text)
+        token = _MDX_TOKEN_RE.search(text, position, line_end)
+        start = token.start() if token else line_end
+        result.append(text[position:start])
+        position = start
+        if not token:
+            continue
+        end = token.end()
+        kept = token[0]
+        if token[0].startswith("`") and (code := _INLINE_CODE_RE.match(text, start, paragraph_end)):
+            end = code.end()
+            kept = code[0]
+        elif heading_id := _MDX_HEADING_ID_RE.match(text, start):
+            end = heading_id.end()
+            kept = f"{{#{heading_id[1] or heading_id[2]}}}"
+        elif token[0] == "{":
+            close = _javascript_end(text, start, statement=False, tries=unclosed)
+            if close is None:
+                unclosed += 1
+            else:
+                end = close
+                kept = "\n" * text.count("\n", start, end)
+        result.append(kept)
+        position = end
+    return "".join(result)
 
 
 class _AnchorParser(HTMLParser):

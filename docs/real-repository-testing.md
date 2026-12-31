@@ -62,4 +62,7 @@ Reference-style links are extracted when their labels resolve to a definition. F
   repository root is the nearest folder with a `.git`, or else the
   scanned folder. With a `.git`, any other link that leaves the
   repository is reported as `[REVIEW]`.
+- In `.mdx` files, a link relative to the content folder of a Docusaurus
+  site instead of the page (`guides/creating-pages.mdx`) is reported
+  broken; write it relative to the page or ignore it.
 - Site-generator-specific anchor conventions need `--ignore-url`.

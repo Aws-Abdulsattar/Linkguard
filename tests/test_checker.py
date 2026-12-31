@@ -690,3 +690,27 @@ def test_transclusions_in_code_count_only_in_the_pages_of_a_site(
     results = run_checks(tmp_path, internal_only=True)
     assert [r.link.source_file for r in results] == [tmp_path / pages / "page.md"]
     assert results[0].status is LinkStatus.BROKEN
+
+
+def test_mdx_pages_are_checked_by_the_rules_of_their_site(tmp_path: Path) -> None:
+    (tmp_path / "guide").mkdir()
+    for name in ("guide/index.mdx", "other.mdx", "logo.png"):
+        (tmp_path / name).write_text("## Start {/* #begin */}\n")
+    links = "/docs/colors @site/img/logo.png /logo.png ./gone ./other ./other.mdx#begin"
+    links += " ./other#start #nope guide#begin"
+    (tmp_path / "page.mdx").write_text("".join(f"[x]({link})\n" for link in links.split()))
+    (tmp_path / "page.md").write_text("[x](/docs/gone) [x](other.mdx#no) [x](#none)\n")
+    assert _check(tmp_path) == {
+        "/docs/colors": LinkStatus.SKIPPED,
+        "@site/img/logo.png": LinkStatus.SKIPPED,
+        "/logo.png": LinkStatus.OK,
+        "./gone": LinkStatus.BROKEN,
+        "./other": LinkStatus.OK,
+        "./other.mdx#begin": LinkStatus.OK,
+        "./other#start": LinkStatus.OK,
+        "#nope": LinkStatus.REVIEW,
+        "guide#begin": LinkStatus.OK,
+        "/docs/gone": LinkStatus.BROKEN,
+        "other.mdx#no": LinkStatus.REVIEW,
+        "#none": LinkStatus.BROKEN,
+    }

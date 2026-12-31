@@ -42,6 +42,9 @@ Summary: 12 ok, 1 redirects, 1 broken, 0 reviews, 0 skipped.
 - **Included files:** Checks that the files mdBook (`{{#include listing.rs:2:10}}`, `rustdoc_include` and `playground`) and MkDocs snippets (`--8<-- "part.md"`) copy into a page exist.
   An mdBook path is relative to the page. A snippet is looked up beside the page and in the folders above it, up to the repository root. It is reported as `[REVIEW]` if it isn't there and `mkdocs.yml` sets `base_path`, if it is only below the folder of a `mkdocs.yml` that sets none, or if its path can lead out of the repository.
   In code and HTML comments, these count only on pages of the book or site, which are below `src` or `docs` unless `book.toml` or `mkdocs.yml` names another folder. The same goes for the block form of a snippet. Elsewhere they are examples.
+- **MDX pages:** Checks `.mdx` files too, without their imports, exports and expressions in braces.
+  A link that starts with `/` or `@site/` and matches no file is a route of the site and is skipped. A heading anchor that isn't found is `[REVIEW]`, since a component can add headings. The heading ids `{#id}` and `{/* #id */}` count.
+  `--ignore-url '\.mdx$'` leaves these files out.
 - **HTML images:** Checks single- and double-quoted `src` values in `<img>` tags alongside Markdown images.
 - **Redirect detection:** Flags `301`/`308` permanent redirects and prints the final destination URL so you can update stale links before they break.
 - **External anchor review:** When an external link carries a `#fragment`, Linkguard fetches the destination HTML and looks for a matching `id` or `name`. A missing or unconfirmable anchor is reported as `[REVIEW]`, not broken, because headings may render client-side. `--fix-redirects` still rewrites a permanent redirect, preserving the written fragment when the redirect target omits one, while leaving the review warning visible. Fragments into non-HTML files are only flagged after a permanent redirect.
