@@ -239,6 +239,8 @@ class _ListItems:
 
     def read(self, content: str) -> None:
         """Note whether the paragraph starts, goes on or ends with the content of a line."""
+        if _COMMENT_BLOCK_RE.match(content):
+            content = ""
         self._plain = _is_plain_text(content, self._plain if self.paragraph else None)
         text = self._quote.text(content)
         quoted = text != content
@@ -288,14 +290,21 @@ class _QuoteInItem:
 
     def __init__(self) -> None:
         self._fence = _FenceTracker()
+        self._fence_depth = 0
 
     def text(self, content: str) -> str:
         """Return a line without its quote markers. A line of fenced code has no text."""
-        end = 0
-        while marker := _QUOTE_MARKER_RE.match(content, end):
+        end = depth = 0
+        while (not self._fence.is_open or depth < self._fence_depth) and (
+            marker := _QUOTE_MARKER_RE.match(content, end)
+        ):
             end = marker.end()
-        if not end:
+            depth += 1
+        if not self._fence.is_open:
+            self._fence_depth = depth
+        elif depth < self._fence_depth:
             self._fence = _FenceTracker()
+        if not end:
             return content
         return "" if self._fence.covers(content[end:]) else content[end:]
 
@@ -778,7 +787,12 @@ def _strip_html_comments(markdown_text: str) -> str:
                     result.append(line[i])
                     i += 1
 
-        out_lines.append("".join(result))
+        stripped = "".join(result)
+        if stripped != line and (opening := _fence_opening(stripped.expandtabs(4)[container:])):
+            # A comment stood before these characters, so they open no fence.
+            marker = opening["marker"]
+            stripped = stripped.replace(marker, _EMPTY_COMMENT + marker, 1)
+        out_lines.append(stripped)
         if line.strip() and not items.lazy:
             content = out_lines[-1].expandtabs(4)[container:]
             items.read(content)

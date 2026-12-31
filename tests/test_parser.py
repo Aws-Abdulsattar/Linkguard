@@ -804,6 +804,9 @@ def test_a_fence_in_a_list_item_ends_there(fenced: list[str]) -> None:
         ["- ~~~", "  ~~~", "text", "    ~~~", "[seen](seen.md)"],
         ["text", "    <!-- comment --> ~~~", "    ~~~", "[seen](seen.md)"],
         ["- text", "      ~~~", "  [seen](seen.md)"],
+        ["- <!-- -->~~~", "  [seen](seen.md)"],
+        ["<!-- -->```", "[seen](seen.md)"],
+        ["- <!--", "  --> ~~~", "  [seen](seen.md)"],
     ],
     ids=[
         "indented code",
@@ -819,6 +822,9 @@ def test_a_fence_in_a_list_item_ends_there(fenced: list[str]) -> None:
         "below a line of text",
         "below a comment in a line of text",
         "below a line of text in a list",
+        "behind a comment in a list",
+        "behind a comment",
+        "behind a comment on two lines",
     ],
 )
 def test_a_line_that_opens_no_list_fence_hides_nothing(lines: list[str]) -> None:
@@ -854,6 +860,19 @@ def test_a_line_below_quoted_text_stays_in_the_list() -> None:
     links, anchors = _links_and_anchors(*lines, "[seen](seen.md)", "", "# Seen")
     assert links == [(len(lines) + 1, "seen.md")]
     assert anchors == {"seen"}
+
+
+@pytest.mark.parametrize(
+    "fenced", [["- > > ~~~"], ["- > ~~~", "  > > ~~~", "  > ~~~"]], ids=["nested", "quote as code"]
+)
+def test_quoted_text_below_a_quoted_fence_stays_in_the_list(fenced: list[str]) -> None:
+    lines = [*fenced, "  > text", "lazy", "  ~~~", "  [hidden](hidden.md)", "[seen](seen.md)"]
+    assert _links_and_anchors(*lines)[0] == [(len(lines), "seen.md")]
+
+
+def test_a_comment_with_text_behind_it_is_no_paragraph() -> None:
+    lines = ("<!-- -->~~~", "    [code](code.md)", "", "[seen](seen.md)")
+    assert _links_and_anchors(*lines)[0] == [(4, "seen.md")]
 
 
 def test_a_blank_line_ends_an_empty_list_item() -> None:
