@@ -31,6 +31,25 @@ def test_nested_build_directory_is_still_skipped(tmp_path: Path) -> None:
     assert find_markdown_files(tmp_path) == [tmp_path / "README.md"]
 
 
+def test_nested_vendor_directory_is_skipped_but_root_vendor_is_scanned(tmp_path: Path) -> None:
+    (tmp_path / "README.md").write_text("# Hi\n", encoding="utf-8")
+    vendor_dir = tmp_path / "vendor"
+    vendor_dir.mkdir()
+    vendored_md = vendor_dir / "vendored.md"
+    vendored_md.write_text("[Broken](./missing.md)\n", encoding="utf-8")
+
+    # Scanning root project skips nested vendor/
+    assert find_markdown_files(tmp_path) == [tmp_path / "README.md"]
+    results = run_checks(tmp_path, internal_only=True)
+    assert len(results) == 0
+
+    # Scanning vendor/ root directly still checks its files
+    assert find_markdown_files(vendor_dir) == [vendored_md]
+    results_vendor = run_checks(vendor_dir, internal_only=True)
+    assert len(results_vendor) == 1
+    assert results_vendor[0].status == LinkStatus.BROKEN
+
+
 def test_percent_encoded_internal_path_and_anchor(tmp_path: Path) -> None:
     (tmp_path / "my guide.md").write_text("# Setup Steps\n", encoding="utf-8")
     (tmp_path / "README.md").write_text("[Guide](./my%20guide.md#setup-steps)\n", encoding="utf-8")
