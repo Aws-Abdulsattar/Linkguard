@@ -117,10 +117,8 @@ _JAVASCRIPT_RE = re.compile(
 )
 _TEMPLATE_RE = re.compile(r"\\.|(?P<tick>`)|(?P<open>\$\{)", re.DOTALL)
 # What starts a code span, an expression or a tag, and an escape or an attribute, where a brace is
-# text. The names are those that _HTML_LINK_RE and _HTML_IMAGE_RE read.
-_MDX_TOKEN_RE = re.compile(
-    r"\\.|(?:(?<=\s)(?P<name>href|src)\s*+)?=|`++|\{|<(?:(?P<tag>a|img)(?=\s)|(?=[a-zA-Z]))|>"
-)
+# text.
+_MDX_TOKEN_RE = re.compile(r"\\.|=|`++|\{|<(?=[a-zA-Z])|>")
 _ATTRIBUTE_TEXT = str.maketrans({"[": "&#91;", "<": "&#60;", "=": "&#61;"})
 _MDX_QUOTE_RE = re.compile(r"""\s*+(["'])""")
 _BLANK_LINE_RE = re.compile(r"^[ \t]*(?:\n|\Z)", re.MULTILINE)
@@ -484,7 +482,6 @@ def without_mdx_code(markdown_text: str) -> str:
     position = line_end = paragraph_end = unclosed = extra = margin = 0
     after_blank = True
     in_heading = in_tag = False
-    link_name = ""
     while position < len(text):
         if position >= line_end:
             line_end = text.find("\n", position) + 1 or len(text)
@@ -547,7 +544,9 @@ def without_mdx_code(markdown_text: str) -> str:
             in_heading = bool(
                 _HEADING_RE.match(unquoted)
                 or (
-                    _SETEXT_RE.match(next_line.lstrip("> \t"))
+                    # An id alone on its line is no title, so that --- below it is a rule.
+                    _MDX_HEADING_ID_RE.sub("", unquoted).strip()
+                    and _SETEXT_RE.match(next_line.lstrip("> \t"))
                     and _quote_depth(next_line) == _quote_depth(content[container:])
                 )
             )
@@ -569,18 +568,15 @@ def without_mdx_code(markdown_text: str) -> str:
         if token[0].startswith("`") and (code := _INLINE_CODE_RE.match(text, start, paragraph_end)):
             end = code.end()
             kept = code[0]
-        elif token[0].startswith(("<", ">")):
-            in_tag = token[0] != ">"
-            link_name = {"a": "href", "img": "src"}.get(token["tag"], "")
-        elif token[0].endswith("="):
+        elif token[0] in "<>":
+            in_tag = token[0] == "<"
+        elif token[0] == "=":
             opening = _MDX_QUOTE_RE.match(text, end, paragraph_end) if in_tag else None
             close = text.find(opening[1], opening.end(), paragraph_end) + 1 if opening else 0
             if close:
+                # The text of an attribute holds no link. extract_links decodes an href or a src.
+                kept += text[end:close].translate(_ATTRIBUTE_TEXT)
                 end = close
-                kept = text[start:end]
-                if not token["name"] or token["name"] != link_name:
-                    # The text of an attribute holds no link, in Markdown or in HTML.
-                    kept = token[0] + text[start + len(token[0]) : end].translate(_ATTRIBUTE_TEXT)
         elif in_heading and (heading_id := _MDX_HEADING_ID_RE.match(text, start)):
             end = heading_id.end()
             kept = f"{{#{heading_id[1] or heading_id[2]}}}"

@@ -1488,6 +1488,7 @@ Text {count} [x](./expression.md) `{` [x](./code.md) \\{ [x](./escaped.md) } {"}
         '<a data-href="[x](./code.md)" />',
         "<Card title='<a href=\"./code.md\">x</a> <https://x.y/code.md>' />",
         "<Card title='<img src=\"./code.md\">' />",
+        '<a name="[x](./code.md)" />',
         "<a id='a' title=' href=\"./code.md\"'>a</a>",
         "<Card\n  title='{ [x](./code.md)\n  [x][ref]'\n/>\n\n[ref]: ./code.md\n",
     ],
@@ -1502,12 +1503,14 @@ def test_mdx_code_and_attributes_hide_no_link_and_hold_none(code: str) -> None:
 
 def test_mdx_links_in_attributes_are_read() -> None:
     page = (
-        '<b\n/> <a href="./[slug].md">a</a> <a id="a" href = "./[id].md">a</a>'
+        '<b\n/> <a href="[x](./a=1.md)">a</a> <a href="./[slug].md">a</a>'
+        ' <a id="a" href = "./[id].md">a</a>'
         " <img alt=\"[x](./no.md)\" src='./a.png' />"
         ' c="[x](./b.md)"\n'
     )
     links = extract_links(Path("page.mdx"), without_mdx_code(page))
     assert [link.target for link in links] == [
+        "[x](./a=1.md)",
         "./[slug].md",
         "./[id].md",
         "./a.png",
@@ -1532,6 +1535,12 @@ Underlined {/* #under */}
 Not underlined {/* #rule */}
 > ---
 
+{/* #alone */}
+---
+
+> {#bare}
+> ---
+
 {
 /* #lines */
 }
@@ -1540,8 +1549,10 @@ Not underlined {/* #rule */}
 """
     text = without_mdx_code(page)
     assert extract_anchors(text) >= {"list", "quote", "under", "both"}
-    assert not extract_anchors(text) & {"note", "text", "attribute", "lines", "rule"}
-    assert [link.line_number for link in extract_links(Path("page.mdx"), text)] == [21]
+    assert not extract_anchors(text) & {
+        *("note", "text", "attribute", "lines", "rule", "alone", "bare"),
+    }
+    assert [link.line_number for link in extract_links(Path("page.mdx"), text)] == [27]
 
 
 def test_unfinished_mdx_takes_linear_time() -> None:
