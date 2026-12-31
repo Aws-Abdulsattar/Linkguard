@@ -4,6 +4,7 @@ import http.client
 import mimetypes
 import os.path
 import re
+import tomllib
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -14,7 +15,12 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from linkguard import __version__
 from linkguard.models import CheckResult, LinkRef, LinkStatus
-from linkguard.parser import extract_anchors, extract_links
+from linkguard.parser import (
+    extract_anchors,
+    extract_links,
+    extract_mdbook_includes,
+    extract_snippets,
+)
 
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build"}
 _USER_AGENT = f"linkguard-cli/{__version__} (+https://github.com/Aws-Abdulsattar/Linkguard)"
@@ -236,6 +242,81 @@ def check_internal_link(
             )
 
     return CheckResult(link=link, status=LinkStatus.OK)
+
+
+def _folders_above(source: Path, root: Path) -> list[Path]:
+    """List the folder of a page and those above it, up to the repository or the scanned folder."""
+    folder = Path(os.path.abspath(source.parent))
+    top = _repository_root(folder) or Path(os.path.abspath(root.parent if root.is_file() else root))
+    return [path for path in (folder, *folder.parents) if path.is_relative_to(top)]
+
+
+def _find_config(folders: list[Path], *names: str) -> Path | None:
+    """Return the nearest configuration file of a site generator."""
+    return next((f / name for f in folders for name in names if os.path.isfile(f / name)), None)
+
+
+def _is_page_of(config: Path | None, page_folder: Path) -> bool:
+    """Return whether a site generator renders the pages in this folder.
+
+    Other files, such as a CONTRIBUTING.md beside book.toml, show its syntax as an example.
+    """
+    if config is None:
+        return False
+    text = config.read_text(encoding="utf-8", errors="replace")
+    if config.suffix == ".toml":
+        try:
+            pages = str(tomllib.loads(text).get("book", {}).get("src", "src"))
+        except (tomllib.TOMLDecodeError, AttributeError):
+            pages = "src"
+    else:
+        match = re.search(r"""^docs_dir:[ \t]*["']?([^"'#\s]+)""", text, re.MULTILINE)
+        pages = match[1] if match else "docs"
+    return page_folder.is_relative_to(os.path.abspath(config.parent / pages))
+
+
+def _check_mdbook_include(link: LinkRef, root: Path) -> CheckResult:
+    """Verify a file that mdBook includes, whose path is relative to the page."""
+    if ".." in link.target.split("/"):
+        outside = _check_outside_repository(link, link.target, root)
+        if outside is not None:
+            return outside
+    path = link.source_file.parent / link.target
+    if os.path.isfile(path):
+        return CheckResult(link=link, status=LinkStatus.OK)
+    return CheckResult(
+        link=link, status=LinkStatus.BROKEN, message=f"Included file does not exist: {path}"
+    )
+
+
+def _check_snippet(link: LinkRef, folders: list[Path], config: Path | None) -> CheckResult:
+    """Verify a MkDocs snippet, whose path is relative to where MkDocs runs or to base_path."""
+    if any(os.path.isfile(folder / link.target) for folder in folders):
+        return CheckResult(link=link, status=LinkStatus.OK)
+    text = config.read_text(encoding="utf-8", errors="replace") if config else ""
+    if config and re.search(r"^[^#\n]*\bbase_path\b", text, re.MULTILINE):
+        return CheckResult(
+            link=link,
+            status=LinkStatus.REVIEW,
+            message=f"Snippet was not found, but {config.name} sets base_path; review it manually",
+        )
+    return CheckResult(
+        link=link,
+        status=LinkStatus.BROKEN,
+        message=f"Included file does not exist in {folders[0]} or a folder above it",
+    )
+
+
+def _check_transclusions(source: Path, text: str, root: Path) -> list[CheckResult]:
+    """Check the files that mdBook and MkDocs would copy into a page."""
+    folders = _folders_above(source, root)
+    is_book = _is_page_of(_find_config(folders, "book.toml"), folders[0])
+    config = _find_config(folders, "mkdocs.yml", "mkdocs.yaml")
+    includes = extract_mdbook_includes(source, text, is_book=is_book)
+    snippets = extract_snippets(source, text, is_site=_is_page_of(config, folders[0]))
+    return [_check_mdbook_include(link, root) for link in includes] + [
+        _check_snippet(link, folders, config) for link in snippets
+    ]
 
 
 def _request_url(url: str, method: str, timeout: float) -> _RequestResult:
@@ -505,6 +586,15 @@ def run_checks(
             compiled_ignores.append(re.compile(pattern))
         except re.error as exc:
             raise ValueError(f"invalid --ignore-url regex {pattern!r}: {exc}") from exc
+
+    def is_ignored(link: LinkRef) -> bool:
+        # Ignore patterns match the link target or the source file
+        # path, so generated directories can be skipped wholesale.
+        return any(
+            pattern.search(link.target) or pattern.search(link.source_file.as_posix())
+            for pattern in compiled_ignores
+        )
+
     md_files = find_markdown_files(root)
     anchor_cache: dict[Path, set[str]] = {}
 
@@ -515,13 +605,13 @@ def run_checks(
         text = md_file.read_text(encoding="utf-8", errors="replace")
         anchor_cache[md_file.resolve()] = extract_anchors(text)
 
+        for result in _check_transclusions(md_file, text, root):
+            if is_ignored(result.link):
+                result = CheckResult(link=result.link, status=LinkStatus.SKIPPED)
+            results.append(result)
+
         for link in extract_links(md_file, text):
-            # Ignore patterns match the link target or the source file
-            # path, so generated directories can be skipped wholesale.
-            if any(
-                pattern.search(link.target) or pattern.search(link.source_file.as_posix())
-                for pattern in compiled_ignores
-            ):
+            if is_ignored(link):
                 results.append(CheckResult(link=link, status=LinkStatus.SKIPPED))
                 continue
 

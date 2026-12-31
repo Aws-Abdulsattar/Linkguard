@@ -5,7 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from linkguard.parser import extract_anchors, extract_links, slugify_heading
+from linkguard.parser import (
+    extract_anchors,
+    extract_links,
+    extract_mdbook_includes,
+    extract_snippets,
+    slugify_heading,
+)
 
 
 def test_slugify_heading() -> None:
@@ -1140,3 +1146,70 @@ def test_deeply_nested_myst_directives_take_linear_time() -> None:
     start = time.perf_counter()
     assert extract_anchors(markdown) == {"first"}
     assert time.perf_counter() - start < 2
+
+
+def test_mdbook_includes_are_read_without_their_range() -> None:
+    markdown = r"""{{#include a.md}} and {{ #include dir/b.rs:2:10 }}
+{{#rustdoc_include c.rs:setup}} {{#playground d.rs editable}} {{#include "my \"e\".md":3}}
+\{{#include escaped.md}} {{#include also-escaped.md}}
+{{#title Not a file}} {{#include {{ name }}.md}} `{{#include in-code.md}}`
+<!-- {{#include comment.md}} -->
+
+```rust
+{{#include listing.rs}}
+```
+"""
+    outside = [(1, "a.md"), (1, "dir/b.rs"), (2, "c.rs"), (2, "d.rs"), (2, 'my "e".md')]
+    for is_book, in_code in ((False, []), (True, [(4, "in-code.md"), (8, "listing.rs")])):
+        links = extract_mdbook_includes(Path("doc.md"), markdown, is_book=is_book)
+        assert [(link.line_number, link.target) for link in links] == outside + in_code
+
+
+def test_snippets_are_read_without_their_lines_or_section() -> None:
+    markdown = """--8<-- "a.md"
+- item
+
+    -8<- 'b.md:4:6'
+
+--8<-- "c.md:1:3,5:6"
+--8<-- "d.md:part"
+;--8<-- "escaped.md"
+--8<-- "; off.md"
+--8<-- "https://example.com/e.md"
+--8<-- "{{ name }}.md"
+text --8<-- "not-on-its-own-line.md"
+# --8<-- [start:part]
+
+```python
+--8<-- "code.py"
+```
+
+---8<---
+block-1.md
+
+; off.md
+block-2.md:7
+---8<---
+
+---8<---
+not closed
+"""
+    outside = [(1, "a.md"), (4, "b.md"), (6, "c.md"), (7, "d.md")]
+    site = [(16, "code.py"), (20, "block-1.md"), (23, "block-2.md")]
+    for is_site, only_in_a_site in ((False, []), (True, site)):
+        links = extract_snippets(Path("doc.md"), markdown, is_site=is_site)
+        assert [(link.line_number, link.target) for link in links] == outside + only_in_a_site
+
+
+def test_unfinished_transclusions_take_linear_time() -> None:
+    start = time.perf_counter()
+    for text in (
+        "{{#include a" * 20_000,
+        "{{#include " + "a" * 100_000,
+        "\\{{#" * 40_000,
+        '--8<-- "a' * 20_000,
+        "-" * 200_000,
+    ):
+        assert extract_mdbook_includes(Path("doc.md"), text, is_book=True) == []
+        assert extract_snippets(Path("doc.md"), text, is_site=True) == []
+    assert time.perf_counter() - start < 5

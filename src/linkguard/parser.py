@@ -88,6 +88,17 @@ _MYST_OPTION_RE = re.compile(
     r"""^\s*:(?!::)(?:name:\s*(?P<quote>["']?)(?P<label>\S.*?)(?P=quote)\s*$)?"""
 )
 
+# mdBook: {{#include file.rs:2:10}}, or a quoted path. The range or anchor after it is not checked.
+_MDBOOK_INCLUDE_RE = re.compile(
+    r"""\{\{\s*#(?:include|rustdoc_include|playground)\s+"""
+    r"""(?:"(?P<quoted>(?:\\.|[^"\\{}])++)"|(?P<path>[^\s:"{}][^\s:{}]*+))[^{}]*\}\}"""
+)
+# MkDocs snippets: --8<-- "file.md:2:10", or paths on lines of their own between two bare markers.
+_SNIPPET_RE = re.compile(
+    r"""^[ \t]*-+8<-+(?:[ \t]+(?P<quote>["'])(?P<path>(?:(?!(?P=quote)).)+)(?P=quote))?$"""
+)
+_SNIPPET_LINES_RE = re.compile(r"[-0-9:,]*|[a-z][-\w]*", re.IGNORECASE)
+
 # Any URI scheme (mailto:, vscode:, doi:, ...) or protocol-relative //host
 # destination can never be a repo file, so it is skipped like mailto today.
 # http(s) is the exception: those stay external and are still checked.
@@ -870,4 +881,63 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
                 )
             )
 
+    return links
+
+
+def _transclusion_lines(markdown_text: str) -> Iterator[tuple[int, str, bool]]:
+    """Yield each line outside HTML comments with its number and whether it is in a code block."""
+    lines = _strip_html_comments(_blank_frontmatter(markdown_text)).splitlines()
+    outside_code = {number for number, _ in _link_content_lines(lines)}
+    for number, line in enumerate(lines, start=1):
+        yield number, line, number not in outside_code
+
+
+def extract_mdbook_includes(
+    file_path: Path, markdown_text: str, *, is_book: bool = False
+) -> list[LinkRef]:
+    """Extract the files that mdBook includes, in a book also those in code."""
+    links: list[LinkRef] = []
+    for number, line, in_code in _transclusion_lines(markdown_text):
+        if in_code and not is_book:
+            continue
+        # A backslash keeps the text as it is, up to the last "}}" of the line.
+        line = line.partition("\\{{#")[0]
+        for match in _MDBOOK_INCLUDE_RE.finditer(line if is_book else _without_code_spans(line)):
+            quoted = match["quoted"]
+            target = re.sub(r'\\(["\\])', r"\1", quoted) if quoted else match["path"]
+            links.append(LinkRef(file_path, number, target, is_external=False))
+    return links
+
+
+def _snippet_path(written: str) -> str:
+    """Return the path of a snippet without its lines or section, or "" if it names no file."""
+    path = written.strip()
+    if path.startswith((";", "http://", "https://")) or "{{" in path or "{%" in path:
+        return ""
+    name, _, lines = path.partition(":")
+    return name if _SNIPPET_LINES_RE.fullmatch(lines) else path
+
+
+def extract_snippets(
+    file_path: Path, markdown_text: str, *, is_site: bool = False
+) -> list[LinkRef]:
+    """Extract the snippets that MkDocs includes, in its site also those in code blocks."""
+    links: list[LinkRef] = []
+    block: list[LinkRef] | None = None
+    for number, line, in_code in _transclusion_lines(markdown_text):
+        if in_code and not is_site:
+            continue
+        match = _SNIPPET_RE.match(line)
+        if match and match["path"] is None:
+            # Elsewhere a bare marker is a line to cut along. A block without an end is ignored.
+            if block is not None:
+                links += block
+            block = [] if block is None and is_site else None
+            continue
+        if match and block is not None:
+            continue
+        path = _snippet_path(match["path"] if match else line if block is not None else "")
+        if path:
+            found = links if block is None else block
+            found.append(LinkRef(file_path, number, path, is_external=False))
     return links
