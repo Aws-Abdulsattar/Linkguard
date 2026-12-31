@@ -268,6 +268,117 @@ def test_extract_links_handles_titles_line_edges_and_crlf() -> None:
     ]
 
 
+def test_padded_inline_links_report_label_and_destination_lines() -> None:
+    md = (
+        "[tab](\tmissing-tab.md)\r\n"
+        "[next](\r\nmissing-nl.md) [end](other.md)\r\n"
+        "[before close](missing-nl2.md\r\n)\r\n"
+        "[spaces](  missing-sp.md  ) ![img]( asset(2).png \t)\r\n"
+        '[angle]( \n <https://example.org/a> "read [ref]"  \n)\n\n'
+        "[ref]: ignored.md"
+    )
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.line_number, link.target_line) for link in links] == [
+        ("missing-tab.md", 1, None),
+        ("missing-nl.md", 2, 3),
+        ("other.md", 3, None),
+        ("missing-nl2.md", 4, None),
+        ("missing-sp.md", 6, None),
+        ("asset(2).png", 6, None),
+        ("https://example.org/a", 7, 8),
+    ]
+
+
+@pytest.mark.parametrize("boundary", ["", "## Heading", "- next item", "~~~\ncode\n~~~"])
+def test_padded_destinations_stay_inside_the_paragraph(boundary: str) -> None:
+    md = f"[bad](\n{boundary}\nmissing.md) [space]( a b.md ) [yes](ok.md)"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["ok.md"]
+
+
+@pytest.mark.parametrize("padding", [" ", "\t", "\n"])
+def test_unfinished_padded_destination_leaves_the_next_link(padding: str) -> None:
+    md = f"[draft]({padding}[guide](guide.md) [ok]( file(1).md )"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == [
+        "guide.md",
+        "file(1).md",
+    ]
+
+
+def test_reference_labels_with_code_spans_match_their_definitions() -> None:
+    md = (
+        "[foo `code`]: first.md\n[foo`x`bar]: second.md\n[foo bar]: other.md\n\n"
+        "[foo `code`] [see][foo `code`] [foo`x`bar][]"
+    )
+    assert [link.target for link in extract_links(Path("README.md"), md)] == [
+        "first.md",
+        "first.md",
+        "second.md",
+    ]
+
+
+def test_wrapped_destinations_in_blockquotes() -> None:
+    md = (
+        "> [a](\n> https://example.org/old\n> )\n"
+        '> [b](b.md\n> "title") [c](c.md\n> )\n'
+        "> > [nested](\n> > d.md)\n"
+        "> [blank](\n>\n> ignored.md)\n"
+        "> [different quote](\n> > ignored.md)"
+    )
+    links = extract_links(Path("README.md"), md)
+    assert [(link.target, link.line_number, link.target_line) for link in links] == [
+        ("https://example.org/old", 1, 2),
+        ("b.md", 4, None),
+        ("c.md", 5, None),
+        ("d.md", 7, 8),
+    ]
+
+
+def test_code_spans_are_not_destination_padding() -> None:
+    md = '[bad](missing.md `sample`) [bad](`example` hidden.md)\n[good]( visible.md "see `code`" )'
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["visible.md"]
+
+
+@pytest.mark.parametrize("markdown", ["- > [a](\n  > missing.md)", "> [a](\nmissing.md)"])
+def test_wrapped_destinations_in_list_and_lazy_quotes(markdown: str) -> None:
+    (link,) = extract_links(Path("README.md"), markdown)
+    assert (link.target, link.line_number, link.target_line) == ("missing.md", 1, 2)
+
+
+@pytest.mark.parametrize("continuation", ["    # indented", "    - indented", "2. item", "3) item"])
+def test_quoted_label_continuations(continuation: str) -> None:
+    md = f"> [a\n> {continuation}\n> b](missing.md)"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["missing.md"]
+
+
+def test_quoted_label_cannot_span_ordered_list_items() -> None:
+    md = "> 1. [a\n> 2. b](missing.md) [ok](good.md)"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["good.md"]
+
+
+@pytest.mark.parametrize("marker", ["- ", "10. ", "  - "])
+def test_list_continuation_indent_is_relative_to_the_item(marker: str) -> None:
+    indent = " " * len(marker)
+    md = f"> {marker}[a\n> {indent}    - indented\n> {indent}b](missing.md)"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["missing.md"]
+
+
+@pytest.mark.parametrize("tag", ["div", "script"])
+def test_html_blocks_interrupt_padded_destinations(tag: str) -> None:
+    md = f"[a](\n<{tag}>\n)\n</{tag}>\n\n[b](\n<span>\n)"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["span"]
+
+
+@pytest.mark.parametrize("boundary", ["---", "===", "# Heading", "- item", "1. item"])
+def test_quoted_blocks_interrupt_wrapped_links(boundary: str) -> None:
+    md = f"> [a](\n> {boundary}\n> )\n> [begin\n> {boundary}\n> end](no.md) [ok](good.md)"
+    assert [link.target for link in extract_links(Path("README.md"), md)] == ["good.md"]
+
+
+def test_footnote_continuation_is_not_a_reference_definition() -> None:
+    links = extract_links(Path("README.md"), "[^1]:\n    [a](b.md)")
+    assert [(link.line_number, link.target) for link in links] == [(2, "b.md")]
+
+
 def test_inline_links_keep_balanced_labels_and_separate_the_title() -> None:
     md = (
         "[@dependabot[bot]](bot.md) [a [b [c]]](<my file.md> 'Title')\n"
@@ -1327,6 +1438,19 @@ in-long-code.md}}`
     for is_book, expected in ((False, outside), (True, outside | in_book)):
         links = extract_mdbook_includes(Path("doc.md"), markdown, is_book=is_book)
         assert {(link.line_number, link.target) for link in links} == expected
+
+
+def test_mdbook_includes_in_link_titles_outside_a_book() -> None:
+    markdown = (
+        '[a](target.md "{{#include inline.rs}}")\n'
+        '[ref]: target.md "{{#include reference.rs}}"\n'
+        "`{{#include code.rs}}`\n"
+    )
+    links = extract_mdbook_includes(Path("doc.md"), markdown, is_book=False)
+    assert [(link.line_number, link.target) for link in links] == [
+        (1, "inline.rs"),
+        (2, "reference.rs"),
+    ]
 
 
 def test_snippets_are_read_without_their_lines_or_section() -> None:
