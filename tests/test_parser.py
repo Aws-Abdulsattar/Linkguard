@@ -763,6 +763,158 @@ def test_only_a_matching_line_closes_a_fence(fenced: list[str]) -> None:
     assert anchors == {"seen"}
 
 
+@pytest.mark.parametrize(
+    "fenced",
+    [
+        ["- ```bash", *(f"  {line}" for line in HIDDEN), "  ```"],
+        ["10. ~~~", *(f"    {line}" for line in HIDDEN), "    ~~~"],
+        ["1. - ```", *(f"     {line}" for line in HIDDEN), "     ```"],
+        ["- ```", *(f"  {line}" for line in HIDDEN)],
+        ["- text", "  ```", *(f"  {line}" for line in HIDDEN)],
+        ["-", "   ```", *(f"   {line}" for line in HIDDEN)],
+        ["- ```{code-block} md", *(f"  {line}" for line in HIDDEN), "  ```"],
+        ["- ~~~", "      ~~~", *(f"  {line}" for line in HIDDEN), "  ~~~"],
+        ["- text", "", "  ~~~", "      ~~~", *(f"  {line}" for line in HIDDEN), "  ~~~"],
+    ],
+    ids=[
+        "bullet",
+        "number",
+        "nested",
+        "unclosed",
+        "unclosed below text",
+        "unclosed below a bare marker",
+        "directive",
+        "indented end",
+        "indented end below text",
+    ],
+)
+def test_a_fence_in_a_list_item_ends_there(fenced: list[str]) -> None:
+    links, anchors = _links_and_anchors(*fenced, "- [seen](seen.md)", "", "# Seen")
+    assert links == [(len(fenced) + 1, "seen.md")]
+    assert anchors == {"seen"}
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["-     ~~~", "    [seen](seen.md)"],
+        ["-     ~~~", "", "  [seen](seen.md)"],
+        ["paragraph", "2. ~~~", "   [seen](seen.md)"],
+        ["- paragraph", "  2. ~~~", "     [seen](seen.md)"],
+        ["- text", "lazy", "  1. ~~~", "    [seen](seen.md)"],
+        ["1. text", "lazy", "", "    [seen](seen.md)"],
+        ["1. <!-- comment -->", "", "    [seen](seen.md)"],
+        ["- <!--", "  -->", "", "    [seen](seen.md)"],
+        ["- <!--", "  comment", "  --> text", "", "    [seen](seen.md)"],
+        ["-", "    [seen](seen.md)"],
+        ["- ~~~", "  ~~~", "text", "    ~~~", "[seen](seen.md)"],
+        ["text", "    <!-- comment --> ~~~", "    ~~~", "[seen](seen.md)"],
+        ["- text", "      ~~~", "  [seen](seen.md)"],
+        ["- <!-- -->~~~", "  [seen](seen.md)"],
+        ["<!-- -->```", "[seen](seen.md)"],
+        ["- <!--", "  --> ~~~", "  [seen](seen.md)"],
+    ],
+    ids=[
+        "indented code",
+        "indented code and a blank line",
+        "paragraph",
+        "paragraph in a list",
+        "lazy line",
+        "lazy line and a blank line",
+        "comment",
+        "comment on two lines",
+        "comment on three lines",
+        "bare marker",
+        "below a line of text",
+        "below a comment in a line of text",
+        "below a line of text in a list",
+        "behind a comment in a list",
+        "behind a comment",
+        "behind a comment on two lines",
+    ],
+)
+def test_a_line_that_opens_no_list_fence_hides_nothing(lines: list[str]) -> None:
+    links, anchors = _links_and_anchors(*lines, "", "[after](after.md)", "", "# Seen")
+    assert links == [(len(lines), "seen.md"), (len(lines) + 2, "after.md")]
+    assert anchors == {"seen"}
+
+
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        ["> ~~~"],
+        ["> ~~~", "  > code"],
+        ["> > ```", "  > > code"],
+        ["> text", "  > # Quoted"],
+        [">"],
+    ],
+    ids=["fence", "line in a fence", "nested quote", "heading", "blank"],
+)
+@pytest.mark.parametrize("marker", ["-", "10."])
+def test_a_line_below_a_quote_without_open_text_leaves_the_list(
+    marker: str, quoted: list[str]
+) -> None:
+    inner = [" " * len(marker) + line[1:] for line in quoted[1:]]
+    lines = [f"{marker} {quoted[0]}", *inner, "text", "  ~~~", *HIDDEN, "~~~"]
+    links, anchors = _links_and_anchors(*lines, "", "[seen](seen.md)", "", "# Seen")
+    assert links == [(len(lines) + 2, "seen.md")]
+    assert anchors - {"quoted"} == {"seen"}
+
+
+def test_a_line_below_quoted_text_stays_in_the_list() -> None:
+    lines = ["- > text", "lazy", "  ~~~", *(f"  {line}" for line in HIDDEN)]
+    links, anchors = _links_and_anchors(*lines, "[seen](seen.md)", "", "# Seen")
+    assert links == [(len(lines) + 1, "seen.md")]
+    assert anchors == {"seen"}
+
+
+@pytest.mark.parametrize(
+    "fenced", [["- > > ~~~"], ["- > ~~~", "  > > ~~~", "  > ~~~"]], ids=["nested", "quote as code"]
+)
+def test_quoted_text_below_a_quoted_fence_stays_in_the_list(fenced: list[str]) -> None:
+    lines = [*fenced, "  > text", "lazy", "  ~~~", "  [hidden](hidden.md)", "[seen](seen.md)"]
+    assert _links_and_anchors(*lines)[0] == [(len(lines), "seen.md")]
+
+
+def test_a_comment_with_text_behind_it_is_no_paragraph() -> None:
+    lines = ("<!-- -->~~~", "    [code](code.md)", "", "[seen](seen.md)")
+    assert _links_and_anchors(*lines)[0] == [(4, "seen.md")]
+
+
+def test_a_blank_line_ends_an_empty_list_item() -> None:
+    fenced = ("- ", "", "  ~~~", "[hidden](hidden.md)", "# Hidden", "~~~")
+    links, anchors = _links_and_anchors(*fenced, "", "[seen](seen.md)", "# Seen")
+    assert links == [(8, "seen.md")]
+    assert anchors == {"seen"}
+
+
+@pytest.mark.parametrize(
+    "above",
+    [["!!! note"], ["??? note", "    text"], ['=== "Tab"'], ["Term", ":   text"], ["[^1]: text"]],
+    ids=["admonition", "text in an admonition", "tab", "definition", "footnote"],
+)
+def test_a_fence_four_spaces_in_a_block_hides_its_lines(above: list[str]) -> None:
+    lines = [*above, "    ~~~", *(f"    {line}" for line in HIDDEN), "    ~~~"]
+    links, anchors = _links_and_anchors(*lines, "", "[seen](seen.md)", "", "# Seen")
+    assert links == [(len(lines) + 2, "seen.md")]
+    assert anchors - {"fn:1"} == {"seen"}
+
+
+def test_a_dash_below_a_line_of_text_opens_no_list_item() -> None:
+    links, anchors = _links_and_anchors("Title", "-", "    [code](code.md)")
+    assert (links, anchors) == ([], {"title"})
+
+
+def test_a_number_that_continues_a_paragraph_does_not_keep_a_comment() -> None:
+    lines = ("paragraph", "2. ~~~", "   <!-- [hidden](hidden.md) -->", "", "[seen](seen.md)")
+    assert _links_and_anchors(*lines)[0] == [(5, "seen.md")]
+
+
+def test_a_directive_on_the_line_of_a_list_marker_has_its_anchors() -> None:
+    lines = ("- ```{note}", "  :name: named", "  (label)=", "  ```", "", "# Seen")
+    assert _links_and_anchors(*lines)[1] == {"named", "label", "seen"}
+
+
 def test_inline_code_with_three_backticks_does_not_open_a_fence() -> None:
     links, anchors = _links_and_anchors("```code``` and [a link](a.md)", "# Title")
     assert links == [(1, "a.md")]

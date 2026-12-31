@@ -10,6 +10,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - Check that the files a page includes with mdBook's `{{#include}}`, `{{#rustdoc_include}}` and `{{#playground}}`, or with a MkDocs snippet (`--8<--`), exist. A snippet is `[REVIEW]` when only `base_path` can tell whether MkDocs finds it (#70).
 
+### Fixed
+
+- Recognize a code fence that opens on the line of a list marker, as in ``- ```bash``, instead of taking its closing fence for an opening one, which hid every later link and heading. A fence without an end now ends with its list item (#123).
+- Find the links of a list item that follow a paragraph line without the item's indentation (#123).
+
 ## [0.6.0] - 2026-12-31
 
 Thank you to the twelve contributors behind this release:
