@@ -110,14 +110,17 @@ _MDX_HEADING_ID_RE = re.compile(
 )
 _JAVASCRIPT_RE = re.compile(
     r"""/\*(?:(?!\*/).)*+(?:\*/)?|(?<!:)//[^\n]*|"(?:\\.|[^"\\\n])*+"|'(?:\\.|[^'\\\n])*+'|`(?:\\.|[^`\\])*+`"""
-    r"""|(?:(?<=[({\[,;=:!&|?])|(?<=[({\[,;=:!&|?] )|(?<==>)|(?<==> )|(?<=\breturn ))"""
-    r"""/(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}+\]|[^/\\\[\n]){1,200}+/"""
+    r"""|(?:(?<=[({\[,;=:!&|?])|(?<==>)|(?<=\breturn))\s*+"""
+    r"""/(?!\*)(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}+\]|[^/\\\[\n]){1,200}+/"""
     r"""|(?P<open>[{(\[])|(?P<close>[})\]])|(?P<blank>\n(?=[ \t]*(?:\n|\Z)))""",
     re.DOTALL,
 )
 # What starts a code span, an expression or a tag, and an escape or an attribute, where a brace is
-# text.
-_MDX_TOKEN_RE = re.compile(r"""\\.|=["']|`++|\{|<(?=[a-zA-Z])|>""")
+# text. The names are those that _HTML_LINK_RE and _HTML_IMAGE_RE read.
+_MDX_TOKEN_RE = re.compile(
+    r"\\.|(?:(?<=\s)(?P<name>href|src)\s*+)?=|`++|\{|<(?:(?P<tag>a|img)(?=\s)|(?=[a-zA-Z]))|>"
+)
+_MDX_QUOTE_RE = re.compile(r"""\s*+(["'])""")
 _BLANK_LINE_RE = re.compile(r"^[ \t]*(?:\n|\Z)", re.MULTILINE)
 # A page with a brace that never closes doesn't compile. The limit keeps thousands of them from
 # reading the rest of the page again each.
@@ -451,6 +454,7 @@ def without_mdx_code(markdown_text: str) -> str:
     position = line_end = paragraph_end = unclosed = extra = margin = 0
     after_blank = True
     in_heading = in_tag = False
+    link_name = ""
     while position < len(text):
         if position >= line_end:
             line_end = text.find("\n", position) + 1 or len(text)
@@ -535,14 +539,16 @@ def without_mdx_code(markdown_text: str) -> str:
         if token[0].startswith("`") and (code := _INLINE_CODE_RE.match(text, start, paragraph_end)):
             end = code.end()
             kept = code[0]
-        elif token[0] in "<>":
-            in_tag = token[0] == "<"
-        elif token[0].startswith("=") and in_tag:
-            close = text.find(token[0][1], end, paragraph_end) + 1
+        elif token[0].startswith(("<", ">")):
+            in_tag = token[0] != ">"
+            link_name = {"a": "href", "img": "src"}.get(token["tag"], "")
+        elif token[0].endswith("="):
+            opening = _MDX_QUOTE_RE.match(text, end, paragraph_end) if in_tag else None
+            close = text.find(opening[1], opening.end(), paragraph_end) + 1 if opening else 0
             if close:
                 end = close
                 kept = text[start:end]
-                if not text.endswith(("href", "src"), 0, start):
+                if not token["name"] or token["name"] != link_name:
                     # The text of an attribute is no Markdown.
                     kept = kept.replace("[", "&#91;")
         elif in_heading and (heading_id := _MDX_HEADING_ID_RE.match(text, start)):

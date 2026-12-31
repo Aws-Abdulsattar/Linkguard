@@ -1467,12 +1467,21 @@ Text {count} [x](./expression.md) `{` [x](./code.md) \\{ [x](./escaped.md) } {"}
         "{ /}/.test('[x](./code.md)') }",
         "{ x.replace(/[}/]\\}/g, '[x](./code.md)') }",
         "{ x => /}/.test('[x](./code.md)') }",
+        "{  /}/.test('[x](./code.md)') }",
+        "{ f(\n    /}}/, '[x](./code.md)') }",
+        "{ () => { return\t/}}/.test('[x](./code.md)') } }",
+        "{ /* } */ '[x](./code.md)' }",
         "{ <a href='https://x.y'>/{a}/ [x](./code.md)</a> }",
         "> ~~~js\n> {\n> ~~~\n",
         "- > ~~~js\n  > {\n  > ~~~\n",
         "> > ```js\n> > {\n",
         '> ~~~mdx\n> { "[x](./code.md)" }\n> ~~~\n',
         '<Card title="[x](./code.md)" />',
+        '<Card title= "[x](./code.md)" />',
+        '<Card title =\n  "a > [x](./code.md)" />',
+        '<Card data-href="[x](./code.md)" />',
+        '<Card href="[x](./code.md)" />',
+        '<a data-href="[x](./code.md)" />',
         "<Card\n  title='{ [x](./code.md)\n  [x][ref]'\n/>\n\n[ref]: ./code.md\n",
     ],
 )
@@ -1486,11 +1495,17 @@ def test_mdx_code_and_attributes_hide_no_link_and_hold_none(code: str) -> None:
 
 def test_mdx_links_in_attributes_are_read() -> None:
     page = (
-        '<b\n/> <a href="./[slug].md">a</a> <img alt="[x](./no.md)" src=\'./a.png\' />'
+        '<b\n/> <a href="./[slug].md">a</a> <a id="a" href = "./[id].md">a</a>'
+        " <img alt=\"[x](./no.md)\" src='./a.png' />"
         ' c="[x](./b.md)"\n'
     )
     links = extract_links(Path("page.mdx"), without_mdx_code(page))
-    assert [link.target for link in links] == ["./[slug].md", "./a.png", "./b.md"]
+    assert [link.target for link in links] == [
+        "./[slug].md",
+        "./[id].md",
+        "./a.png",
+        "./b.md",
+    ]
 
 
 def test_mdx_comment_is_an_id_only_in_a_heading() -> None:
@@ -1538,6 +1553,10 @@ def test_unfinished_mdx_takes_linear_time() -> None:
         "<a =\"'" * 20_000,
         "{=/[" * 2_000,
         "{" + "=/[" * 20_000,
+        "{" + "= \n" * 20_000,
+        "<a " + "href " * 50_000,
+        "<a " + "= " * 50_000,
+        "<a =" + " " * 200_000,
     ):
         without_mdx_code(text)
     assert time.perf_counter() - start < 10
