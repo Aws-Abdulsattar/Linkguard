@@ -132,6 +132,20 @@ def _innermost_container(line: str, list_indents: list[int]) -> int:
     return list_indents[-1] if list_indents else 0
 
 
+def _open_list_items(line: str, container: int, list_indents: list[int]) -> int:
+    """Add the list items that a line opens, and return the indentation of its content."""
+    breaks = _thematic_suffix_range(line) or (0, -1)
+    while (
+        (marker := _ANCHOR_LIST_MARKER_RE.match(line, container))
+        and marker[0].endswith(" ")
+        and len(marker[1]) < 4
+        and not breaks[0] <= container + len(marker[1]) <= breaks[1]
+    ):
+        container = marker.end()
+        list_indents.append(container)
+    return container
+
+
 class _FenceTracker:
     """Follow fenced code blocks line by line, by the CommonMark rules."""
 
@@ -151,8 +165,8 @@ class _FenceTracker:
         return True
 
     def left_by(self, line: str, container: int) -> bool:
-        """Return whether a line leaves the list item that holds an open colon fence."""
-        return self._marker.startswith(":") and bool(line.strip()) and _indent(line) < container
+        """Return whether a line leaves the list item that holds an open fence."""
+        return self.is_open and bool(line.strip()) and _indent(line) < container
 
     @property
     def is_open(self) -> bool:
@@ -327,8 +341,7 @@ def _anchor_lines(
         if fence.is_open and (
             depth < fence_depth or fence.left_by(quoted[offsets[fence_depth] :], container)
         ):
-            # Leaving the quote also ends any still-open fence inside it. A list item does so
-            # for a colon fence.
+            # Leaving the quote or the list item also ends any still-open fence inside it.
             fence = _FenceTracker()
         # Prune exited list containers before a new fence or blockquote can
         # return early. Lines inside an already-open literal block are not
@@ -401,6 +414,7 @@ def _anchor_lines(
             yield line, quoted[offsets[-1] :] if depth else line
             continue
         text_end = len(relative.rstrip())
+        outer = len(indents)
         if text_end:
             container = indents[-1] if indents else 0
             thematic_range = _thematic_suffix_range(relative)
@@ -429,6 +443,13 @@ def _anchor_lines(
                 paragraphs.discard(depth)
                 reference_only.discard(depth)
         container = indents[-1] if indents else 0
+        if len(indents) > outer and fence.covers(relative[container:]):
+            directive = _MYST_DIRECTIVE_RE.match(relative[container:])
+            directive_indent = container
+            if directive:
+                directive_bodies.append([])
+            yield "", ""
+            continue
         opening = _RAW_TEXT_OPEN_RE.match(relative, container)
         if opening and not _RAW_TEXT_CLOSE_RE.search(relative, opening.end()):
             raw_depth = depth
@@ -576,20 +597,13 @@ def _strip_html_comments(markdown_text: str) -> str:
             fence = _FenceTracker()
         if not in_comment:
             container = 0
+            content = line
             if not fence.is_open and line.strip():
-                container = _innermost_container(line, list_indents)
                 expanded = line.expandtabs(4)
-                breaks = _thematic_suffix_range(expanded) or (0, -1)
-                item = container
-                while (
-                    (marker := _ANCHOR_LIST_MARKER_RE.match(expanded, item))
-                    and marker[0].endswith(" ")
-                    and len(marker[1]) < 4
-                    and not breaks[0] <= item + len(marker[1]) <= breaks[1]
-                ):
-                    item = marker.end()
-                    list_indents.append(item)
-            if fence.covers(line, container):
+                container = _innermost_container(line, list_indents)
+                container = _open_list_items(expanded, container, list_indents)
+                content = " " * container + expanded[container:]
+            if fence.covers(content, container):
                 out_lines.append(line)
                 continue
 
@@ -692,10 +706,12 @@ def _link_content_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
         if fence.covers(relative):
             paragraph = False
             continue
-        marker = _LIST_MARKER_RE.match(relative)
-        if marker and indent - container < 4 and not _THEMATIC_BREAK_RE.match(relative):
-            list_indents.append(container + marker.end())
-            paragraph = bool(relative[marker.end() :].strip())
+        item = _open_list_items(expanded, container, list_indents)
+        if item > container:
+            if fence.covers(expanded[item:]):
+                paragraph = False
+                continue
+            paragraph = bool(expanded[item:].strip())
         else:
             paragraph = not (
                 _HEADING_RE.match(relative)

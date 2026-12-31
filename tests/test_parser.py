@@ -757,6 +757,29 @@ def test_only_a_matching_line_closes_a_fence(fenced: list[str]) -> None:
     assert anchors == {"seen"}
 
 
+@pytest.mark.parametrize(
+    "fenced",
+    [
+        ["- ```bash", *(f"  {line}" for line in HIDDEN), "  ```"],
+        ["10. ~~~", *(f"    {line}" for line in HIDDEN), "    ~~~"],
+        ["1. - ```", *(f"     {line}" for line in HIDDEN), "     ```"],
+        ["- ```", *(f"  {line}" for line in HIDDEN)],
+        ["- text", "  ```", *(f"  {line}" for line in HIDDEN)],
+        ["- ```{code-block} md", *(f"  {line}" for line in HIDDEN), "  ```"],
+    ],
+    ids=["bullet", "number", "nested", "unclosed", "unclosed below text", "directive"],
+)
+def test_a_fence_in_a_list_item_ends_there(fenced: list[str]) -> None:
+    links, anchors = _links_and_anchors(*fenced, "- [seen](seen.md)", "", "# Seen")
+    assert links == [(len(fenced) + 1, "seen.md")]
+    assert anchors == {"seen"}
+
+
+def test_a_directive_on_the_line_of_a_list_marker_has_its_anchors() -> None:
+    lines = ("- ```{note}", "  :name: named", "  (label)=", "  ```", "", "# Seen")
+    assert _links_and_anchors(*lines)[1] == {"named", "label", "seen"}
+
+
 def test_inline_code_with_three_backticks_does_not_open_a_fence() -> None:
     links, anchors = _links_and_anchors("```code``` and [a link](a.md)", "# Title")
     assert links == [(1, "a.md")]
