@@ -50,3 +50,15 @@ def test_long_inline_link_text_in_heading() -> None:
 def test_long_emphasis_in_heading() -> None:
     text = "x" * 1000
     assert slugify_heading(f"_{text}_") == text
+
+
+def test_empty_inline_labels_in_headings() -> None:
+    assert extract_anchors("# Title [](ci.svg)") == {"title"}
+    assert extract_anchors("# Title ![](ci.svg)") == {"title-"}
+
+
+def test_html_link_after_long_whitespace() -> None:
+    markdown = "<a " + " " * SIZE + 'title="x" href="missing.md">link</a>'
+    start = time.perf_counter()
+    assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["missing.md"]
+    assert time.perf_counter() - start < BUDGET
