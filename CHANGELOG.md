@@ -7,6 +7,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Compare internal Markdown heading and anchor links case-sensitively while preserving the original casing of explicit HTML (`id`/`name`), attribute (`{#id}`), and footnote anchors (generated heading slugs remain lowercase) (#78, #85).
+
+### Fixed
 
 - Check inline links with nested brackets, multiline labels and single-quoted or parenthesized titles. Redirect fixes use the destination line even when the label starts earlier (#66).
 - Close a fenced code block only at a fence of the same character that is at least as long and has no info string, so documentation that shows Markdown inside Markdown is no longer scanned out of step (#63).
