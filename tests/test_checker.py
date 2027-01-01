@@ -113,3 +113,16 @@ def test_github_line_and_user_content_anchors(tmp_path: Path) -> None:
     assert statuses["missing.md#L10"] == LinkStatus.BROKEN
     assert statuses["guide.md#user-content-nope"] == LinkStatus.BROKEN
     assert statuses["guide.md#L10x"] == LinkStatus.BROKEN
+
+
+def test_explicit_anchor_links_are_case_sensitive(tmp_path):
+    (tmp_path / "README.md").write_text(
+        '<div id="Custom-Id"></div>\n[Correct](#Custom-Id)\n[Wrong](#custom-id)\n',
+        encoding="utf-8",
+    )
+
+    results = run_checks(tmp_path, internal_only=True)
+    statuses = {r.link.target: r.status for r in results}
+
+    assert statuses["#Custom-Id"] == LinkStatus.OK
+    assert statuses["#custom-id"] == LinkStatus.BROKEN

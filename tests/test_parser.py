@@ -571,3 +571,28 @@ def test_inline_code_with_three_backticks_does_not_open_a_fence() -> None:
     links, anchors = _links_and_anchors("```code``` and [a link](a.md)", "# Title")
     assert links == [(1, "a.md")]
     assert anchors == {"title"}
+
+
+def test_generated_heading_slugs_remain_lowercase():
+    assert slugify_heading("Getting Started") == "getting-started"
+    assert slugify_heading("Quick Start Guide") == "quick-start-guide"
+
+
+def test_explicit_attribute_anchor_preserves_case():
+    markdown = "## Custom Section {#Custom-Id}\n"
+
+    anchors = extract_anchors(markdown)
+
+    assert "Custom-Id" in anchors
+    assert "custom-id" not in anchors
+
+
+def test_html_anchors_preserve_case():
+    markdown = '<div id="My-Section"></div>\n<a name="Legacy-Link"></a>'
+
+    anchors = extract_anchors(markdown)
+
+    assert "My-Section" in anchors
+    assert "Legacy-Link" in anchors
+    assert "my-section" not in anchors
+    assert "legacy-link" not in anchors
