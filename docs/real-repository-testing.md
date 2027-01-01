@@ -42,7 +42,8 @@ fixes this run motivated.
   HTML `id=`/`name=` attributes, and footnote definitions (`#fn:1`).
 - Percent-encoded internal paths (`my%20guide.md`) resolve correctly.
 - Underscores in headings keep their GitHub anchor form
-  (`setup_steps` → `#setup_steps`).
+  (`setup_steps` → `#setup_steps`). Quoted ATX headings follow the same
+  rule: `> #### custom_dir` can be linked as `#custom_dir`.
 
 ## Reference-style links
 
@@ -52,6 +53,16 @@ Reference-style links are extracted when their labels resolve to a definition. F
 
 - HTTP and HTTPS autolinks in angle brackets are checked, but email
   autolinks are skipped and bare URLs in prose are not extracted.
-- Links to build-generated files are reported broken in a checkout;
+- A link to a rendered page (`guide` or `guide.html`) passes when
+  `guide.md` exists, although GitHub itself does not resolve it. Links
+  to other build-generated files are reported broken in a checkout;
   ignore them explicitly.
+- A link that GitHub turns into a page of the repository, such as
+  `../../releases` in the root README, is skipped, not requested. The
+  repository root is the nearest folder with a `.git`, or else the
+  scanned folder. With a `.git`, any other link that leaves the
+  repository is reported as `[REVIEW]`.
+- In `.mdx` files, a link relative to the content folder of a Docusaurus
+  site instead of the page (`guides/creating-pages.mdx`) is reported
+  broken; write it relative to the page or ignore it.
 - Site-generator-specific anchor conventions need `--ignore-url`.

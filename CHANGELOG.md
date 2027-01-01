@@ -6,11 +6,46 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Check that the files a page includes with mdBook's `{{#include}}`, `{{#rustdoc_include}}` and `{{#playground}}`, or with a MkDocs snippet (`--8<--`), exist. A snippet is `[REVIEW]` when only `base_path` can tell whether MkDocs finds it (#70).
+- Check links in `.mdx` files, without reading imports, exports and expressions in braces. A link that starts with `/` or `@site/` and matches no file is skipped as a route of the site, a missing heading anchor is `[REVIEW]`, and `{/* #id */}` sets the id of a heading. `--ignore-url '\.mdx$'` leaves these files out (#65).
+
 ### Fixed
 - Compare internal Markdown heading and anchor links case-sensitively while preserving the original casing of explicit HTML (`id`/`name`), attribute (`{#id}`), and footnote anchors (generated heading slugs remain lowercase) (#78, #85).
 
 ### Fixed
 
+- Treat a text-fragment directive (`#:~:text=...`) in an internal link as a browser highlight rather than a missing heading anchor, checking only the file part (and any heading before `:~:`) (#131).
+- Check inline links and images when spaces, tabs or line breaks surround the destination (#96).
+- Collect the first heading of a file that starts with a UTF-8 BOM, so links to its anchor are no longer reported broken, and a redirected link on its first line is rewritten without dropping the BOM (#130).
+- Report a malformed external URL, such as one with a space in the host or an invalid IPv6 address, as broken instead of aborting the whole scan with a traceback (#129).
+
+- Recognize a code fence that opens on the line of a list marker, as in ``- ```bash``, instead of taking its closing fence for an opening one, which hid every later link and heading. A fence without an end now ends with its list item (#123).
+- Find the links of a list item that follow a paragraph line without the item's indentation (#123).
+
+## [0.6.0] - 2026-12-31
+
+Thank you to the twelve contributors behind this release:
+@haseemajaz, @aditya0015raj, @shi1720, @AryanCodes352,
+@Orange-Kirk, @qiaobochi040726-source, @IamWasee, @GodBoii,
+@aprasad-atlassian, @Nitjsefnie, @FieldHacker, and @sunxiuguo.
+
+### Added
+
+- Report external `#fragment` links as `[REVIEW]` when the anchor is missing from, or cannot be confirmed in, the destination HTML, instead of calling them broken. Permanent redirects keep their fragment when rewritten with `--fix-redirects`, while the review warning remains visible (#52).
+- Resolve links to rendered pages, such as `./routing` or `ch03.html` in VitePress and mdBook projects, to their Markdown source before reporting them broken, and check their anchors there. An anchor on a link to a folder is checked in its `index.md`, unless the folder has a README or a page of the same name beside it (#68).
+- Skip links to a repository's own GitHub pages, such as `../../releases` in the root README, instead of reporting them as missing files. Any other link that leaves the repository is reported as `[REVIEW]`, whatever exists beside the checkout (#105).
+- Skip links to template expressions, whose destination contains `{{` or `{%`, instead of reporting them as missing files, and recognize MyST targets as anchors: `(label)=` on its own line and the `:name:` option of a directive (#69).
+
+### Fixed
+
+- End raw HTML anchor-scanning blocks at their enclosing list item, and keep comment markers in multiline quoted attributes literal so later heading anchors remain visible. Respect ordered-list paragraph interruption and clear exited list state before top-level fences and blockquotes, preserve lazy list paragraphs and reference-looking continuation text, and recognize bare list markers and ASCII ordered markers. Keep standalone or lazy Setext-like text in its paragraph when appropriate, and avoid repeated suffix scans in deeply nested list markers (#115).
+
+- Avoid false missing-anchor reports when a heading and a generated duplicate suffix share an ID (#98).
+- Ignore multi-line HTML comments when collecting heading anchors, so a commented-out code fence no longer hides every later heading (#95).
+- Recognize ATX headings inside blockquotes, including nested quotes and duplicate heading suffixes (#58).
+- Check links between code spans in double backticks and between stray backticks in different table rows. A code span now ends at a run of as many backticks as it started with, and a table row no longer runs on to the next (#90).
 - Check inline links with nested brackets, multiline labels and single-quoted or parenthesized titles. Redirect fixes use the destination line even when the label starts earlier (#66).
 - Close a fenced code block only at a fence of the same character that is at least as long and has no info string, so documentation that shows Markdown inside Markdown is no longer scanned out of step (#63).
 - Build heading anchors from visible text, ignoring HTML tags, emphasis marks and reference targets while preserving identifiers and code (#64).
@@ -20,6 +55,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Decode backslash escapes in Markdown link destinations (`\(`, `\)`, `\ `, ...), so links such as `file\(1\).md` and `my\ file.md` are checked against `file(1).md` and `my file.md` instead of reported broken (#80).
 - Skip destinations with a URI scheme (`vscode:`, `obsidian://`, `doi:`, ...) or a protocol-relative `//host` target instead of reporting them as broken file paths; relative/absolute paths and http(s) links are unchanged (#54).
 - Skip YAML frontmatter when collecting links and heading anchors, so its last line is no longer read as a heading that can hide a broken link (#67).
+- Add regression tests confirming that leading and trailing emoji in headings keep the hyphens from adjacent spaces, as GitHub does (#53).
 
 ## [0.5.0] - 2026-12-24
 

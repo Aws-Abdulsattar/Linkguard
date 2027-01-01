@@ -3,6 +3,6 @@
   description: Check Markdown docs for broken links, missing anchors, and permanent redirects.
   entry: linkguard
   language: python
-  types: [markdown]
+  types_or: [markdown, mdx]
   pass_filenames: false
   args: [--internal-only, .]

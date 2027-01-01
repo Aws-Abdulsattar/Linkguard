@@ -64,7 +64,7 @@ New to the codebase? The layout is deliberately small:
 | Path | What lives there |
 | --- | --- |
 | `src/linkguard/parser.py` | Extracts links and heading anchors from Markdown |
-| `src/linkguard/checker.py` | Decides whether each link is ok, broken, redirected, or skipped |
+| `src/linkguard/checker.py` | Decides whether each link is ok, broken, redirected, needs review, or skipped |
 | `src/linkguard/cli.py` | Command-line interface, output formats, exit codes |
 | `src/linkguard/config.py` | `[tool.linkguard]` configuration from `pyproject.toml` |
 | `src/linkguard/fixer.py` | Rewrites redirected links in place (`--fix-redirects`) |
@@ -115,10 +115,10 @@ A few principles shape every change:
   in other people's CI. A check that cries wolf gets the tool removed,
   so when in doubt, skip rather than flag — and document the
   limitation.
-- **Exit codes are an API.** `0` clean (an empty scan passes with an
-  explicit warning), `1` broken links or unfixed redirects in strict
-  mode, `2` usage or configuration errors. Do not change these
-  casually; discuss first.
+- **Exit codes are an API.** `0` clean (an empty scan and `[REVIEW]`
+  anchor warnings pass with explicit warnings), `1` broken links or
+  unfixed redirects in strict mode, `2` usage or configuration errors.
+  Do not change these casually; discuss first.
 - **Never interpolate untrusted input into shell scripts.** Action
   inputs go through environment variables, and document-controlled
   values in GitHub Actions annotations are escaped. Tests guard both
