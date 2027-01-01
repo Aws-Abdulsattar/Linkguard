@@ -22,13 +22,13 @@ _DESTINATION = (
     rf"(<[^<>\r\n]*>|(?!<)(?:(?:\\{_ESCAPE_CHAR}|[^()\s]|\((?:\\{_ESCAPE_CHAR}|[^()\s])*\))+"
     rf"|(?<=\()(?:\\{_ESCAPE_CHAR}|[^)\s])+))(?:\s+{_TITLE})?[ \t\n]*\)"
 )
-_LINK_LABEL = r"(?:\\.|[^\\\]])*"
+_LINK_LABEL = r"(?:\\.|[^\\\]]){0,999}+"
 _DESTINATION_RE = re.compile(_DESTINATION)
 _INLINE_TOKEN_RE = re.compile(r"\\.|!?\[|\]|<(https?://[^\s<>]+)>", re.IGNORECASE)
 # Matches HTML anchor tags: <a href="..."> or <a href='...'>
 # Requires whitespace before href so attributes like data-href are ignored.
 _HTML_LINK_RE = re.compile(
-    r"""<a\b[^>]*\s+href\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+    r"""<a\b[^>]{0,999}\s+href\s*=\s*(?:"([^"]*)"|'([^']*)')""",
     re.IGNORECASE,
 )
 _HTML_IMAGE_RE = re.compile(
@@ -76,7 +76,7 @@ _HEADING_LINK_RE = re.compile(
     rf"(?P<code>{_INLINE_CODE_RE.pattern})|\[(?P<label>{_LINK_LABEL})\]{_HEADING_TARGET}"
 )
 _HEADING_TAG_RE = re.compile(r"""</?[a-zA-Z][\w-]*(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>""")
-_EMPHASIS_RE = re.compile(r"(?<![\w\\])(_{1,2})(?![_\s])(.+?)(?<![\s_])\1(?!\w)")
+_EMPHASIS_RE = re.compile(r"(?<![\w\\])(_{1,2})(?![_\s])(.{1,999}?)(?<![\s_])\1(?!\w)")
 # Explicit anchors: attr_list "{#custom-id}", HTML id=/name= attributes,
 # and footnote definitions "[^1]:" (rendered as #fn:1 by MkDocs/Python-Markdown).
 _ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
