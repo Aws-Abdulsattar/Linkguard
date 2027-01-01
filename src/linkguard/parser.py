@@ -23,12 +23,15 @@ _DESTINATION = (
     rf"|(?<=\()(?:\\{_ESCAPE_CHAR}|[^)\s])+))(?:\s+{_TITLE})?[ \t\n]*\)"
 )
 _LINK_LABEL = r"(?:\\.|[^\\\]]){0,999}+"
+# Inline display text in headings is not limited by CommonMark's 999-character
+# reference-label limit; possessive so an unmatched "[" never backtracks.
+_INLINE_LABEL = r"(?:\\.|[^\\\]])++"
 _DESTINATION_RE = re.compile(_DESTINATION)
 _INLINE_TOKEN_RE = re.compile(r"\\.|!?\[|\]|<(https?://[^\s<>]+)>", re.IGNORECASE)
 # Matches HTML anchor tags: <a href="..."> or <a href='...'>
 # Requires whitespace before href so attributes like data-href are ignored.
 _HTML_LINK_RE = re.compile(
-    r"""<a\b[^>]{0,999}\s+href\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+    r"""<a\b(?:(?!\s+href\s*=)[^<>"']|"[^"]*"|'[^']*')*+\s+href\s*=\s*(?:"([^"]*)"|'([^']*)')""",
     re.IGNORECASE,
 )
 _HTML_IMAGE_RE = re.compile(
@@ -70,13 +73,13 @@ _INLINE_CODE_RE = re.compile(
 # Resolve images before links so a badge can mix inline and reference targets.
 _HEADING_TARGET = rf"(?:(?P<inline>{_DESTINATION})|\[(?P<ref>{_LINK_LABEL})\])"
 _HEADING_IMAGE_RE = re.compile(
-    rf"(?P<code>{_INLINE_CODE_RE.pattern})|!\[(?P<label>{_LINK_LABEL})\]{_HEADING_TARGET}?"
+    rf"(?P<code>{_INLINE_CODE_RE.pattern})|!\[(?P<label>{_INLINE_LABEL})\]{_HEADING_TARGET}?"
 )
 _HEADING_LINK_RE = re.compile(
-    rf"(?P<code>{_INLINE_CODE_RE.pattern})|\[(?P<label>{_LINK_LABEL})\]{_HEADING_TARGET}"
+    rf"(?P<code>{_INLINE_CODE_RE.pattern})|\[(?P<label>{_INLINE_LABEL})\]{_HEADING_TARGET}"
 )
 _HEADING_TAG_RE = re.compile(r"""</?[a-zA-Z][\w-]*(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>""")
-_EMPHASIS_RE = re.compile(r"(?<![\w\\])(_{1,2})(?![_\s])(.{1,999}?)(?<![\s_])\1(?!\w)")
+_EMPHASIS_RE = re.compile(r"(?<![\w\\])(_{1,2})(?![_\s])(.+?)(?<![\s_])\1(?!\w)")
 # Explicit anchors: attr_list "{#custom-id}", HTML id=/name= attributes,
 # and footnote definitions "[^1]:" (rendered as #fn:1 by MkDocs/Python-Markdown).
 _ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
@@ -403,8 +406,13 @@ def slugify_heading(heading: str, *, definitions: dict[str, str] | None = None) 
         # Keep the image's punctuation until after strip() so adjacent spaces survive.
         return "!" if match[0].startswith("!") else match["label"]
 
-    text = _HEADING_IMAGE_RE.sub(visible, heading)
-    text = _HEADING_LINK_RE.sub(visible, text)
+    # Possessive inline labels need a "]" to close them; skip link scanning
+    # entirely when the heading cannot contain a link.
+    if "[" in heading and "]" in heading:
+        text = _HEADING_IMAGE_RE.sub(visible, heading)
+        text = _HEADING_LINK_RE.sub(visible, text)
+    else:
+        text = heading
     # Leave code spans literal, including any apparent tags, entities and underscores.
     parts = _split_code_spans(text)
     for i in range(0, len(parts), 2):
@@ -1303,20 +1311,23 @@ def extract_links(file_path: Path, markdown_text: str) -> list[LinkRef]:
                 target = match.group(1) if match.group(1) is not None else match.group(2)
                 raw_matches.append((match.start(), target.strip(), line_number, False))
 
-        for reference in _REFERENCE_USE_RE.finditer(cleaned):
-            if _escaped_opening_bracket(cleaned, reference.start()):
-                continue
-            # Inline links are already handled by _inline_links.
-            if reference.end() < len(cleaned) and cleaned[reference.end()] == "(":
-                continue
-            label_text = reference.group(4)
-            if not label_text:
-                label_text = reference.group(2)
-            # Definitions remove code spans entirely, including between adjacent words.
-            label = _reference_label(label_text.replace("\0", ""))
-            target = definitions.get(label)
-            if target is not None:
-                raw_matches.append((reference.start(), target, line_number, False))
+        # A reference label needs a closing "]"; skip the bounded scan when the
+        # line cannot contain one (e.g. thousands of unmatched "[").
+        if "[" in cleaned and "]" in cleaned:
+            for reference in _REFERENCE_USE_RE.finditer(cleaned):
+                if _escaped_opening_bracket(cleaned, reference.start()):
+                    continue
+                # Inline links are already handled by _inline_links.
+                if reference.end() < len(cleaned) and cleaned[reference.end()] == "(":
+                    continue
+                label_text = reference.group(4)
+                if not label_text:
+                    label_text = reference.group(2)
+                # Definitions remove code spans entirely, including between adjacent words.
+                label = _reference_label(label_text.replace("\0", ""))
+                target = definitions.get(label)
+                if target is not None:
+                    raw_matches.append((reference.start(), target, line_number, False))
 
         raw_matches.sort(key=lambda item: item[0])
 
