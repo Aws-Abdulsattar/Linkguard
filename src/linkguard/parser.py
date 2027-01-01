@@ -25,13 +25,13 @@ _DESTINATION = (
 _LINK_LABEL = r"(?:\\.|[^\\\]]){0,999}+"
 # Inline display text in headings is not limited by CommonMark's 999-character
 # reference-label limit; possessive so an unmatched "[" never backtracks.
-_INLINE_LABEL = r"(?:\\.|[^\\\]])++"
+_INLINE_LABEL = r"(?:\\.|[^\\\]])*+"
 _DESTINATION_RE = re.compile(_DESTINATION)
 _INLINE_TOKEN_RE = re.compile(r"\\.|!?\[|\]|<(https?://[^\s<>]+)>", re.IGNORECASE)
 # Matches HTML anchor tags: <a href="..."> or <a href='...'>
 # Requires whitespace before href so attributes like data-href are ignored.
 _HTML_LINK_RE = re.compile(
-    r"""<a\b(?:(?!\s+href\s*=)[^<>"']|"[^"]*"|'[^']*')*+\s+href\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+    r"""<a\b(?:(?!\s+href\s*=)(?:\s++|"[^"]*"|'[^']*'|[^<>"'\s]++))*+\s+href\s*=\s*(?:"([^"]*)"|'([^']*)')""",
     re.IGNORECASE,
 )
 _HTML_IMAGE_RE = re.compile(
