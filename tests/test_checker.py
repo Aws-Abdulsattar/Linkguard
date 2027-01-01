@@ -240,6 +240,24 @@ def test_external_404_detected() -> None:
     assert result.status_code == 404
 
 
+@pytest.mark.parametrize(
+    "target",
+    ["https://exa mple.com/", "https://[::1/x"],
+)
+def test_malformed_external_url_is_broken_not_a_crash(target: str) -> None:
+    link = LinkRef(
+        source_file=Path("README.md"),
+        line_number=1,
+        target=target,
+        is_external=True,
+    )
+
+    result = check_external_link(link)
+
+    assert result.status == LinkStatus.BROKEN
+    assert result.message.startswith("Request failed:")
+
+
 def test_external_anchor_present_passes_clean() -> None:
     link = LinkRef(
         source_file=Path("README.md"),
