@@ -35,3 +35,18 @@ def test_repeated_unmatched_brackets_in_a_heading() -> None:
     start = time.perf_counter()
     assert extract_anchors(markdown) == {"_"}
     assert time.perf_counter() - start < BUDGET
+
+
+def test_html_link_after_long_valid_attributes() -> None:
+    markdown = '<a title="' + "x" * 1000 + '" href="missing.md">link</a>'
+    assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["missing.md"]
+
+
+def test_long_inline_link_text_in_heading() -> None:
+    text = "x" * 1000
+    assert slugify_heading(f"[{text}](target.md)") == text
+
+
+def test_long_emphasis_in_heading() -> None:
+    text = "x" * 1000
+    assert slugify_heading(f"_{text}_") == text
