@@ -13,6 +13,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Treat a text-fragment directive (`#:~:text=...`) in an internal link as a browser highlight rather than a missing heading anchor, checking only the file part (and any heading before `:~:`) (#131).
 - Check inline links and images when spaces, tabs or line breaks surround the destination (#96).
 
 - Recognize a code fence that opens on the line of a list marker, as in ``- ```bash``, instead of taking its closing fence for an opening one, which hid every later link and heading. A fence without an end now ends with its list item (#123).

@@ -211,7 +211,10 @@ def check_internal_link(
     """Verify an internal file path and optional #heading anchor."""
     raw_path, _, anchor = link.target.partition("#")
     raw_path = unquote(raw_path.split("?", maxsplit=1)[0])
-    anchor = unquote(anchor)
+    # A text-fragment directive (``#:~:text=words`` or
+    # ``#setup:~:text=words``) is not part of the heading anchor; only
+    # the part before ``:~:`` names a heading, if any.
+    anchor = unquote(anchor.split(":~:", maxsplit=1)[0])
 
     if not raw_path:
         target_path = link.source_file
