@@ -60,9 +60,7 @@ def test_redirect_fix_in_bom_file_rewrites_first_line_and_keeps_bom(
         is_external=True,
         target_column=8,
     )
-    result = CheckResult(
-        link, LinkStatus.REDIRECT, final_url="https://example.com/new"
-    )
+    result = CheckResult(link, LinkStatus.REDIRECT, final_url="https://example.com/new")
 
     assert apply_redirect_fixes([result]) == 1
     assert readme.read_bytes() == b"\xef\xbb\xbf[Setup](https://example.com/new)\n"
