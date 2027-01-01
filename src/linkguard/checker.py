@@ -602,7 +602,13 @@ def check_external_link(link: LinkRef, timeout: float = 10.0) -> CheckResult:
             status_code=exc.code,
             message=f"HTTP {exc.code}: {exc.reason}",
         )
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        ValueError,
+        http.client.HTTPException,
+    ) as exc:
         return CheckResult(
             link=link,
             status=LinkStatus.BROKEN,
