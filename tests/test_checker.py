@@ -270,6 +270,35 @@ def test_external_404_detected() -> None:
     assert result.status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("https://exa mple.com/", "URL can't contain control characters"),
+        ("https://[::1/x", "Invalid IPv6 URL"),
+    ],
+)
+def test_malformed_external_url_is_broken_not_a_crash(
+    target: str, expected: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A configured proxy can reject the URL before the malformed-URL path
+    # is reached, which would let this pass without the handler under test.
+    for name in ("http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+    link = LinkRef(
+        source_file=Path("README.md"),
+        line_number=1,
+        target=target,
+        is_external=True,
+    )
+
+    result = check_external_link(link)
+
+    assert result.status == LinkStatus.BROKEN
+    assert result.message.startswith("Request failed:")
+    assert expected in result.message
+
+
 def test_external_anchor_present_passes_clean() -> None:
     link = LinkRef(
         source_file=Path("README.md"),
@@ -476,6 +505,38 @@ def test_text_fragment_directive_is_not_part_of_element_id() -> None:
         _AnchorLookup({"setup"}),
     )
     assert result.status == LinkStatus.OK
+
+    # A fragment that is only a text directive names no element at all.
+    result, fetch = _external_result(
+        "https://example.com/docs#:~:text=some%20words",
+        _RequestResult(200, "https://example.com/docs", None),
+        _AnchorLookup(set()),
+    )
+    assert result.status == LinkStatus.OK
+    fetch.assert_not_called()
+
+
+def test_internal_text_fragment_links_check_only_the_file(tmp_path: Path) -> None:
+    (tmp_path / "guide.md").write_text("# Guide\n\n## Topic\n", encoding="utf-8")
+    (tmp_path / "index.md").write_text(
+        "[Text](guide.md#:~:text=hello)\n"
+        "[Heading and text](guide.md#topic:~:text=hello)\n"
+        "[Same file](#:~:text=hello)\n"
+        "[Missing file](missing.md#:~:text=hello)\n"
+        "[Missing heading](guide.md#nope:~:text=hello)\n"
+        "[Plain missing](guide.md#hello)\n",
+        encoding="utf-8",
+    )
+
+    results = run_checks(tmp_path, internal_only=True)
+    statuses = {r.link.target: r.status for r in results}
+
+    assert statuses["guide.md#:~:text=hello"] == LinkStatus.OK
+    assert statuses["guide.md#topic:~:text=hello"] == LinkStatus.OK
+    assert statuses["#:~:text=hello"] == LinkStatus.OK
+    assert statuses["missing.md#:~:text=hello"] == LinkStatus.BROKEN
+    assert statuses["guide.md#nope:~:text=hello"] == LinkStatus.BROKEN
+    assert statuses["guide.md#hello"] == LinkStatus.BROKEN
 
 
 def test_user_content_fallback_is_github_only() -> None:
