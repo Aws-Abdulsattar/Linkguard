@@ -241,10 +241,20 @@ def test_external_404_detected() -> None:
 
 
 @pytest.mark.parametrize(
-    "target",
-    ["https://exa mple.com/", "https://[::1/x"],
+    ("target", "expected"),
+    [
+        ("https://exa mple.com/", "URL can't contain control characters"),
+        ("https://[::1/x", "Invalid IPv6 URL"),
+    ],
 )
-def test_malformed_external_url_is_broken_not_a_crash(target: str) -> None:
+def test_malformed_external_url_is_broken_not_a_crash(
+    target: str, expected: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A configured proxy can reject the URL before the malformed-URL path
+    # is reached, which would let this pass without the handler under test.
+    for name in ("http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
     link = LinkRef(
         source_file=Path("README.md"),
         line_number=1,
@@ -256,6 +266,7 @@ def test_malformed_external_url_is_broken_not_a_crash(target: str) -> None:
 
     assert result.status == LinkStatus.BROKEN
     assert result.message.startswith("Request failed:")
+    assert expected in result.message
 
 
 def test_external_anchor_present_passes_clean() -> None:
