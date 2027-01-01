@@ -36,6 +36,17 @@ def test_internal_links_and_anchors(tmp_path: Path) -> None:
     assert statuses["./nope.md"] == LinkStatus.BROKEN
 
 
+def test_bom_before_first_heading_still_collects_its_anchor(tmp_path: Path) -> None:
+    (tmp_path / "README.md").write_bytes(
+        b"\xef\xbb\xbf# Title\n\n[Good](#title)\n[Bad](#missing)\n"
+    )
+
+    results = run_checks(tmp_path, internal_only=True)
+    statuses = {r.link.target: r.status for r in results}
+    assert statuses["#title"] == LinkStatus.OK
+    assert statuses["#missing"] == LinkStatus.BROKEN
+
+
 def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
     docs = tmp_path / "docs"
     (docs / "api").mkdir(parents=True)
