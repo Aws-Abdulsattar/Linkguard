@@ -15,6 +15,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - Treat a text-fragment directive (`#:~:text=...`) in an internal link as a browser highlight rather than a missing heading anchor, checking only the file part (and any heading before `:~:`) (#131).
 - Check inline links and images when spaces, tabs or line breaks surround the destination (#96).
+- Collect the first heading of a file that starts with a UTF-8 BOM, so links to its anchor are no longer reported broken, and a redirected link on its first line is rewritten without dropping the BOM (#130).
 - Report a malformed external URL, such as one with a space in the host or an invalid IPv6 address, as broken instead of aborting the whole scan with a traceback (#129).
 
 - Recognize a code fence that opens on the line of a list marker, as in ``- ```bash``, instead of taking its closing fence for an opening one, which hid every later link and heading. A fence without an end now ends with its list item (#123).
