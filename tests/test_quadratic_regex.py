@@ -24,17 +24,26 @@ def test_heading_slugification_with_unmatched_brackets() -> None:
 
 
 def test_html_fragment_with_unmatched_brackets() -> None:
-    markdown = '<a href="' + "[" * SIZE
+    # Repeated "<a " openings exercise the quadratic suffix scan in the old pattern.
+    markdown = "<a " * SIZE
     start = time.perf_counter()
     assert extract_links(Path("doc.md"), markdown) == []
     assert time.perf_counter() - start < BUDGET
 
 
-def test_repeated_unmatched_brackets_in_a_heading() -> None:
-    markdown = "# _" + "[" * SIZE
+def test_repeated_emphasis_openings_in_a_heading() -> None:
+    # Repeated "_a " openings exercise the quadratic suffix scan in the old pattern.
+    markdown = "# " + "_a " * SIZE
     start = time.perf_counter()
-    assert extract_anchors(markdown) == {"_"}
+    assert extract_anchors(markdown) == {"_a-" * (SIZE - 1) + "_a"}
     assert time.perf_counter() - start < BUDGET
+
+
+def test_heading_with_many_opening_brackets_and_one_closing_bracket() -> None:
+    for markdown in ("[" * SIZE + "]", "]" + "[" * SIZE):
+        start = time.perf_counter()
+        assert slugify_heading(markdown) == ""
+        assert time.perf_counter() - start < BUDGET
 
 
 def test_html_link_after_long_valid_attributes() -> None:
