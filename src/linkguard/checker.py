@@ -118,7 +118,9 @@ def _is_mdx(path: Path) -> bool:
 
 def _read_page(path: Path) -> str:
     """Return the Markdown of a page, without the JavaScript that MDX runs in it."""
-    text = path.read_text(encoding="utf-8", errors="replace")
+    # utf-8-sig drops a leading BOM, so a first heading after one is
+    # still collected; files without a BOM read exactly as utf-8.
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
     return without_mdx_code(text) if _is_mdx(path) else text
 
 
@@ -602,7 +604,13 @@ def check_external_link(link: LinkRef, timeout: float = 10.0) -> CheckResult:
             status_code=exc.code,
             message=f"HTTP {exc.code}: {exc.reason}",
         )
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        ValueError,
+        http.client.HTTPException,
+    ) as exc:
         return CheckResult(
             link=link,
             status=LinkStatus.BROKEN,

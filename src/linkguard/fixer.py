@@ -1,5 +1,6 @@
 """Rewrite permanently redirected URLs in Markdown files."""
 
+import codecs
 from collections import defaultdict
 from pathlib import Path
 
@@ -31,8 +32,11 @@ def apply_redirect_fixes_with_results(results: list[CheckResult]) -> list[CheckR
 
     fixed: list[CheckResult] = []
     for file_path, file_results in by_file.items():
-        with file_path.open(encoding="utf-8", newline="") as source:
-            raw = source.read()
+        # The scan reads utf-8-sig, so columns exclude a leading BOM;
+        # read the same way here and restore the BOM when writing.
+        data = file_path.read_bytes()
+        has_bom = data.startswith(codecs.BOM_UTF8)
+        raw = data.decode("utf-8-sig")
         lines = raw.splitlines(keepends=True)
 
         # Check the current file again: the source may have changed during the URL checks.
@@ -73,6 +77,7 @@ def apply_redirect_fixes_with_results(results: list[CheckResult]) -> list[CheckR
             for start, (end, url) in sorted(replacements.items(), reverse=True):
                 lines[idx] = lines[idx][:start] + url + lines[idx][end:]
         if edits:
-            file_path.write_text("".join(lines), encoding="utf-8", newline="")
+            text = "".join(lines).encode("utf-8")
+            file_path.write_bytes((codecs.BOM_UTF8 if has_bom else b"") + text)
 
     return fixed

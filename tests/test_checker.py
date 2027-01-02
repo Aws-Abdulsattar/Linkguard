@@ -15,7 +15,7 @@ from linkguard.checker import (
     run_checks,
 )
 from linkguard.fixer import apply_redirect_fixes
-from linkguard.models import LinkRef, LinkStatus
+from linkguard.models import CheckResult, LinkRef, LinkStatus
 
 
 def test_internal_links_and_anchors(tmp_path: Path) -> None:
@@ -34,6 +34,51 @@ def test_internal_links_and_anchors(tmp_path: Path) -> None:
     assert statuses["./docs/guide.md#setup-guide"] == LinkStatus.OK
     assert statuses["./docs/guide.md#missing"] == LinkStatus.BROKEN
     assert statuses["./nope.md"] == LinkStatus.BROKEN
+
+
+def test_anchors_of_headings_with_combining_marks(tmp_path: Path) -> None:
+    (tmp_path / "guide.md").write_text("### दिशानिर्देश\n\n## การติดตั้ง\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text(
+        "[Hindi](guide.md#दिशानिर्देश)\n"
+        "[Encoded](guide.md#%E0%A4%A6%E0%A4%BF%E0%A4%B6%E0%A4%BE%E0%A4%A8%E0%A4%BF"
+        "%E0%A4%B0%E0%A5%8D%E0%A4%A6%E0%A5%87%E0%A4%B6)\n"
+        "[Thai](guide.md#การติดตั้ง)\n"
+        "[Stripped](guide.md#กรตดตง)\n",
+        encoding="utf-8",
+    )
+
+    results = run_checks(tmp_path, internal_only=True)
+    assert [r.status for r in results] == [LinkStatus.OK] * 3 + [LinkStatus.BROKEN]
+
+
+def test_bom_before_first_heading_still_collects_its_anchor(tmp_path: Path) -> None:
+    (tmp_path / "README.md").write_bytes(
+        b"\xef\xbb\xbf# Title\n\n[Good](#title)\n[Bad](#missing)\n"
+    )
+
+    results = run_checks(tmp_path, internal_only=True)
+    statuses = {r.link.target: r.status for r in results}
+    assert statuses["#title"] == LinkStatus.OK
+    assert statuses["#missing"] == LinkStatus.BROKEN
+
+
+def test_redirect_fix_in_bom_file_rewrites_first_line_and_keeps_bom(
+    tmp_path: Path,
+) -> None:
+    readme = tmp_path / "README.md"
+    readme.write_bytes(b"\xef\xbb\xbf[Setup](https://example.com/old)\n")
+    # The scan strips the BOM, so the destination column excludes it.
+    link = LinkRef(
+        source_file=readme,
+        line_number=1,
+        target="https://example.com/old",
+        is_external=True,
+        target_column=8,
+    )
+    result = CheckResult(link, LinkStatus.REDIRECT, final_url="https://example.com/new")
+
+    assert apply_redirect_fixes([result]) == 1
+    assert readme.read_bytes() == b"\xef\xbb\xbf[Setup](https://example.com/new)\n"
 
 
 def test_rendered_routes_resolve_to_markdown_sources(tmp_path: Path) -> None:
@@ -238,6 +283,35 @@ def test_external_404_detected() -> None:
 
     assert result.status == LinkStatus.BROKEN
     assert result.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("https://exa mple.com/", "URL can't contain control characters"),
+        ("https://[::1/x", "Invalid IPv6 URL"),
+    ],
+)
+def test_malformed_external_url_is_broken_not_a_crash(
+    target: str, expected: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A configured proxy can reject the URL before the malformed-URL path
+    # is reached, which would let this pass without the handler under test.
+    for name in ("http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+    link = LinkRef(
+        source_file=Path("README.md"),
+        line_number=1,
+        target=target,
+        is_external=True,
+    )
+
+    result = check_external_link(link)
+
+    assert result.status == LinkStatus.BROKEN
+    assert result.message.startswith("Request failed:")
+    assert expected in result.message
 
 
 def test_external_anchor_present_passes_clean() -> None:

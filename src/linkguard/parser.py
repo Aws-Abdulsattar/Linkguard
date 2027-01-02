@@ -83,6 +83,9 @@ _HEADING_LINK_RE = re.compile(
     rf"(?P<code>{_INLINE_CODE_RE.pattern})|\[(?P<label>{_INLINE_LABEL})\]{_HEADING_TARGET}"
 )
 _HEADING_TAG_RE = re.compile(r"""</?[a-zA-Z][\w-]*(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>""")
+# What a slug drops, unless _slug_mark keeps it. The variation selector of an emoji drops with it.
+_SLUG_REMOVED_RE = re.compile(r"[^\w\s-]")
+_VARIATION_SELECTOR_RE = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 _EMPHASIS_RE = re.compile(r"(?<![\w\\])(_{1,2})(?![_\s])(.+?)(?<![\s_])\1(?!\w)")
 # Explicit anchors: attr_list "{#custom-id}", HTML id=/name= attributes,
 # and footnote definitions "[^1]:" (rendered as #fn:1 by MkDocs/Python-Markdown).
@@ -534,6 +537,14 @@ def _strip_emphasis(text: str) -> str:
         out.append(text[start:j])
         i = j + delim
     return "".join(out)
+  
+  
+def _slug_mark(match: re.Match[str]) -> str:
+    """Keep a combining mark, such as a Devanagari or Thai vowel sign, which \\w leaves out."""
+    char = match[0]
+    if unicodedata.category(char) in ("Mn", "Mc") and not _VARIATION_SELECTOR_RE.match(char):
+        return char
+    return ""
 
 
 def slugify_heading(heading: str, *, definitions: dict[str, str] | None = None) -> str:
@@ -550,8 +561,8 @@ def slugify_heading(heading: str, *, definitions: dict[str, str] | None = None) 
         plain = _HEADING_TAG_RE.sub("", parts[i])
         parts[i] = html.unescape(_strip_emphasis(plain))
     text = "".join(parts).strip().lower()
-    # Keep word characters, spaces, and hyphens
-    text = re.sub(r"[^\w\s-]", "", text)
+    # Keep word characters, spaces, hyphens and combining marks, as GitHub does
+    text = _SLUG_REMOVED_RE.sub(_slug_mark, text)
     # Each space becomes a hyphen, as on GitHub: punctuation between
     # spaces leaves a double hyphen ("Tools & Utilities" -> "tools--utilities").
     # Keep spaces left by leading or trailing images ("Title ![CI](ci.svg)" -> "title-").
