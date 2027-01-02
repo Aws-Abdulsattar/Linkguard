@@ -46,6 +46,24 @@ def test_heading_with_many_opening_brackets_and_one_closing_bracket() -> None:
         assert time.perf_counter() - start < BUDGET
 
 
+def test_heading_with_unfinished_destination() -> None:
+    # Every "[" shares the same "(" destination; caching target_end keeps this linear.
+    markdown = "[" * SIZE + "](" + "a" * SIZE
+    start = time.perf_counter()
+    assert slugify_heading(markdown) == "a" * SIZE
+    assert time.perf_counter() - start < BUDGET
+
+
+def test_html_link_after_stray_quote_in_attribute() -> None:
+    # A quote opens an attribute value only after "="; stray quotes must not
+    # swallow the following href attribute.
+    for markdown in (
+        '<a title=bob\'s href="missing.md">link</a>',
+        '<a data-x=bob\'s href="missing.md">link</a>',
+    ):
+        assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["missing.md"]
+
+
 def test_html_link_after_long_valid_attributes() -> None:
     markdown = '<a title="' + "x" * 1000 + '" href="missing.md">link</a>'
     assert [link.target for link in extract_links(Path("doc.md"), markdown)] == ["missing.md"]
