@@ -13,6 +13,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Recognize an attr_list at the end of a heading with spaces, a colon, classes or an `id=` attribute, as in `{ #id }`, `{: #id}`, `{#id .class}`, `{ .class #id }` and `{ id="9.7.0" }`. The heading gets the id as an anchor, and its slug no longer includes the attr_list (#55).
 - Treat a text-fragment directive (`#:~:text=...`) in an internal link as a browser highlight rather than a missing heading anchor, checking only the file part (and any heading before `:~:`) (#131).
 - Check inline links and images when spaces, tabs or line breaks surround the destination (#96).
 - Collect the first heading of a file that starts with a UTF-8 BOM, so links to its anchor are no longer reported broken, and a redirected link on its first line is rewritten without dropping the BOM (#130).

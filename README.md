@@ -35,6 +35,7 @@ Summary: 12 ok, 1 redirects, 1 broken, 0 reviews, 0 skipped.
   Angle brackets preserve spaces and parentheses in the target, as in `[Guide](<docs v2(1).md> 'Title')`.
   Single-quoted, double-quoted and parenthesized titles are separate from the path.
   HTML `id` and `name` attributes on any element also count as anchors.
+  So does the id of an attr_list at the end of a heading, such as `## Setup { #install }`, `{: #install}` or `{ id="9.7.0" }`; the attr_list stays out of the heading's slug.
   So do MyST targets: `(label)=` on its own line, and the `:name:` option of a directive.
   Destinations with a template expression, such as `{{ base }}/guide.md`, are skipped.
   Heading anchors keep inline link labels and omit images. For example, `## [Guide](docs.md)` gives `#guide` and `## Title [![CI](badge.svg)](ci-url)` gives `#title-`.
