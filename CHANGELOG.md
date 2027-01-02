@@ -21,6 +21,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - Recognize a code fence that opens on the line of a list marker, as in ``- ```bash``, instead of taking its closing fence for an opening one, which hid every later link and heading. A fence without an end now ends with its list item (#123).
 - Find the links of a list item that follow a paragraph line without the item's indentation (#123).
+- Avoid quadratic regex backtracking on long lines of unmatched `[`, repeated `<a ` or `_a ` openings, unfinished link destinations, and headings with many `[` and a single `]`: reference labels are bounded at CommonMark's 999-character limit while heading links, emphasis and HTML tags are scanned in one linear pass, with destination lookups cached by position and HTML attribute values opened only after `=` (#128).
 
 ## [0.6.0] - 2026-12-31
 
