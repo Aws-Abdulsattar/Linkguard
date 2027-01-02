@@ -80,6 +80,15 @@ _EMPHASIS_RE = re.compile(r"(?<![\w\\])(_{1,2})(?![_\s])(.+?)(?<![\s_])\1(?!\w)"
 # Explicit anchors: attr_list "{#custom-id}", HTML id=/name= attributes,
 # and footnote definitions "[^1]:" (rendered as #fn:1 by MkDocs/Python-Markdown).
 _ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
+# An attr_list at the end of a heading, as Python-Markdown, kramdown and Pandoc read it:
+# "{ #id }", "{: #id}", "{#id .class}", "{ .class #id }" or '{ id="9.7.0" }'.
+_ATTR_WORD = r"""[^\s="'{}]+"""
+_ATTR_VALUE = rf""""[^"\n]*"|'[^'\n]*'|{_ATTR_WORD}"""
+_ATTR = rf"[#.]{_ATTR_WORD}|{_ATTR_WORD}=(?:{_ATTR_VALUE})"
+_HEADING_ATTR_LIST_RE = re.compile(
+    rf"(?<!\S)\{{:?[ \t]*(?P<attrs>(?:{_ATTR})(?:[ \t]+(?:{_ATTR}))*)[ \t]*\}}$"
+)
+_ATTR_ID_VALUE_RE = re.compile(rf"#(?P<hash>{_ATTR_WORD})|id=(?P<value>{_ATTR_VALUE})|{_ATTR}")
 _FOOTNOTE_DEF_RE = re.compile(r"^\s{0,3}\[\^([^\]]+)\]:")
 # MyST: "(label)=" on a line of its own, and the option ":name: label" of a directive, such as
 # "```{figure} image.png" or ":::{note}". The options are the lines right after its opening.
@@ -881,6 +890,17 @@ def _myst_anchors(content: str, in_options: bool) -> tuple[set[str], bool]:
     return {label, html_id} - {""}, bool(option or _MYST_DIRECTIVE_RE.match(content))
 
 
+def _attr_list_ids(attrs: str) -> set[str]:
+    """Return the ids that an attr_list gives, from "#id" and from "id=value"."""
+    ids = set()
+    for match in _ATTR_ID_VALUE_RE.finditer(attrs):
+        value = match["hash"] or match["value"] or ""
+        if value[:1] in ("'", '"'):
+            value = value[1:-1]
+        ids.add(value.lower())
+    return ids - {""}
+
+
 def extract_anchors(markdown_text: str) -> set[str]:
     """Return heading slugs and explicit anchors in a Markdown document."""
     markdown_text = _blank_frontmatter(markdown_text)
@@ -924,6 +944,10 @@ def extract_anchors(markdown_text: str) -> set[str]:
             continue
         previous = ""
 
+        attr_list = _HEADING_ATTR_LIST_RE.search(heading_text)
+        if attr_list:
+            anchors |= _attr_list_ids(attr_list["attrs"])
+            heading_text = heading_text[: attr_list.start()]
         heading = _ATTR_ID_RE.sub("", heading_text)
         base = slugify_heading(heading, definitions=definitions)
         if not base:

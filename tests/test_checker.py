@@ -36,6 +36,20 @@ def test_internal_links_and_anchors(tmp_path: Path) -> None:
     assert statuses["./nope.md"] == LinkStatus.BROKEN
 
 
+def test_links_to_attr_list_heading_ids(tmp_path: Path) -> None:
+    (tmp_path / "guide.md").write_text(
+        '# Guía { #guide }\n\n## Versión 9.7.0 { id="9.7.0" }\n', encoding="utf-8"
+    )
+    (tmp_path / "README.md").write_text(
+        "[Id](guide.md#guide) [Version](guide.md#9.7.0) [Slug](guide.md#guía)\n"
+        "[Old slug](guide.md#guía--guide-)\n",
+        encoding="utf-8",
+    )
+
+    results = run_checks(tmp_path, internal_only=True)
+    assert [r.status for r in results] == [LinkStatus.OK] * 3 + [LinkStatus.BROKEN]
+
+
 def test_bom_before_first_heading_still_collects_its_anchor(tmp_path: Path) -> None:
     (tmp_path / "README.md").write_bytes(
         b"\xef\xbb\xbf# Title\n\n[Good](#title)\n[Bad](#missing)\n"

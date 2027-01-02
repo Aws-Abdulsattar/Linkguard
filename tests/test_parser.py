@@ -148,6 +148,58 @@ def test_explicit_html_ids_do_not_reserve_heading_suffixes() -> None:
     assert extract_anchors('<a id="item-1"></a>\n## Item\n## Item') == {"item", "item-1"}
 
 
+# Python-Markdown, kramdown and Pandoc read an attr_list at the end of a heading.
+@pytest.mark.parametrize(
+    ("heading", "expected"),
+    [
+        ("## Hello {#custom}", {"hello", "custom"}),
+        ("## Hello { #custom }", {"hello", "custom"}),
+        ("## Hello {: #custom}", {"hello", "custom"}),
+        ("## Hello {#custom .class}", {"hello", "custom"}),
+        ("## Hello { .class #custom }", {"hello", "custom"}),
+        ('## Hello { id="9.7.0" }', {"hello", "9.7.0"}),
+        ("## Hello { id='single' title='a #b' }", {"hello", "single"}),
+        ("## Hello { id=bare data-id=other }", {"hello", "bare"}),
+        ("## Hello { .class }", {"hello"}),
+        ("## Hello { #Custom } ##", {"hello", "custom"}),
+        ("Hello { #custom }\n-----", {"hello", "custom"}),
+        ("> ## Hello { #custom }", {"hello", "custom"}),
+    ],
+)
+def test_heading_attr_list_gives_its_id(heading: str, expected: set[str]) -> None:
+    assert extract_anchors(heading) == expected
+
+
+@pytest.mark.parametrize(
+    ("heading", "expected"),
+    [
+        # Not an attr_list: a bare word, an escaped or attached brace, or text after it.
+        ("## Set { world }", {"set--world-"}),
+        ("## Hello \\{ #custom }", {"hello--custom-"}),
+        ("## Hello{ #custom }", {"hello-custom-"}),
+        ("## Hello { #custom } again", {"hello--custom--again"}),
+        ("## Use `{ #custom }`", {"use--custom-"}),
+        ("## Hello {  }", {"hello---"}),
+    ],
+)
+def test_heading_text_that_is_not_an_attr_list_stays_in_the_slug(
+    heading: str, expected: set[str]
+) -> None:
+    assert extract_anchors(heading) == expected
+
+
+def test_attr_list_heading_ids_share_the_duplicate_counter() -> None:
+    md = "## Setup { #first }\n## Setup { #second }\n"
+    assert extract_anchors(md) == {"setup", "setup-1", "first", "second"}
+
+
+def test_unclosed_attr_lists_are_read_quickly() -> None:
+    start = time.perf_counter()
+    for heading in ("{ #a" * 20_000, "{ " + "#a " * 50_000 + "x", "{ " + 'a="' * 30_000):
+        extract_anchors(f"## {heading}")
+    assert time.perf_counter() - start < 2
+
+
 def test_extract_anchors_handles_duplicates_and_fences() -> None:
     md = """# Overview
 ## Usage
