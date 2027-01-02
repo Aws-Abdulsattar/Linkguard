@@ -117,6 +117,7 @@ def test_heading_image_does_not_consume_following_emphasis(image: str) -> None:
     heading = f"_{image} _docs_"
     assert slugify_heading(heading) == "_-docs"
     assert "_-docs" in extract_anchors(f"# {heading}")
+    assert slugify_heading(f"_{image}text_") == "text"
 
 
 def test_heading_link_syntax_inside_code_is_literal() -> None:
