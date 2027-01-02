@@ -96,6 +96,30 @@ def test_heading_images_and_badges_leave_surrounding_spaces() -> None:
     assert slugify_heading("Build [![CI](ci(1).svg)](run(main)) status") == "build--status"
 
 
+@pytest.mark.parametrize(
+    ("heading", "expected"),
+    [
+        ('Title <img src="logo.png" alt="logo">', "title-"),
+        ('<img src="logo.png"> Lead', "-lead"),
+        ('Mid <img src="logo.png" /> dle', "mid--dle"),
+        ('Other <picture><source srcset="logo.webp"><img src="logo.png"></picture>', "other-"),
+        ('Title <IMG SRC="logo.png">', "title-"),
+        ("Title <img-widget></img-widget>", "title"),
+    ],
+)
+def test_html_heading_images_preserve_surrounding_spaces(heading: str, expected: str) -> None:
+    assert slugify_heading(heading) == expected
+    assert expected in extract_anchors(f"# {heading}")
+
+
+@pytest.mark.parametrize("image", ['<img src="logo.png">', '![logo](logo.png)'])
+def test_heading_image_does_not_consume_following_emphasis(image: str) -> None:
+    heading = f"_{image} _docs_"
+    assert slugify_heading(heading) == "_-docs"
+    assert "_-docs" in extract_anchors(f"# {heading}")
+    assert slugify_heading(f"_{image}text_") == "text"
+
+
 def test_heading_link_syntax_inside_code_is_literal() -> None:
     assert slugify_heading("`[x](y)` and [Docs](guide.md)") == "xy-and-docs"
 

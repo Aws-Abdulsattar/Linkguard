@@ -79,7 +79,7 @@ _HEADING_TAG_RE = re.compile(r"""</?[a-zA-Z][\w-]*(?:\s(?:[^<>"']|"[^"]*"|'[^']*
 # What a slug drops, unless _slug_mark keeps it. The variation selector of an emoji drops with it.
 _SLUG_REMOVED_RE = re.compile(r"[^\w\s-]")
 _VARIATION_SELECTOR_RE = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
-_EMPHASIS_RE = re.compile(r"(?<![\w\\])(_{1,2})(?![_\s])(.+?)(?<![\s_])\1(?!\w)")
+_EMPHASIS_RE = re.compile(r"(?<![\w\\])(_{1,2})(?![_\s]|\x00(?:\s|$))(.+?)(?<![\s_])\1(?!\w)")
 # Explicit anchors: attr_list "{#custom-id}", HTML id=/name= attributes,
 # and footnote definitions "[^1]:" (rendered as #fn:1 by MkDocs/Python-Markdown).
 _ATTR_ID_RE = re.compile(r"\{#([A-Za-z0-9_.:-]+)\}")
@@ -412,14 +412,19 @@ def slugify_heading(heading: str, *, definitions: dict[str, str] | None = None) 
             if label not in definitions:
                 return match[0]
         # Keep the image's punctuation until after strip() so adjacent spaces survive.
-        return "!" if match[0].startswith("!") else match["label"]
+        return "\x00" if match[0].startswith("!") else match["label"]
 
     text = _HEADING_IMAGE_RE.sub(visible, heading)
     text = _HEADING_LINK_RE.sub(visible, text)
     # Leave code spans literal, including any apparent tags, entities and underscores.
     parts = _split_code_spans(text)
     for i in range(0, len(parts), 2):
-        plain = _HEADING_TAG_RE.sub("", parts[i])
+        # As with Markdown images, retain punctuation until strip() has run.
+        # Other tags contain visible text or are ordinary empty elements.
+        plain = _HEADING_TAG_RE.sub(
+            lambda match: "\x00" if re.match(r"<img(?:\s|/?>)", match[0], re.I) else "",
+            parts[i],
+        )
         parts[i] = html.unescape(_EMPHASIS_RE.sub(r"\2", plain))
     text = "".join(parts).strip().lower()
     # Keep word characters, spaces, hyphens and combining marks, as GitHub does
