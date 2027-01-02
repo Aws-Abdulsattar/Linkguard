@@ -36,6 +36,21 @@ def test_internal_links_and_anchors(tmp_path: Path) -> None:
     assert statuses["./nope.md"] == LinkStatus.BROKEN
 
 
+def test_anchors_of_headings_with_combining_marks(tmp_path: Path) -> None:
+    (tmp_path / "guide.md").write_text("### दिशानिर्देश\n\n## การติดตั้ง\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text(
+        "[Hindi](guide.md#दिशानिर्देश)\n"
+        "[Encoded](guide.md#%E0%A4%A6%E0%A4%BF%E0%A4%B6%E0%A4%BE%E0%A4%A8%E0%A4%BF"
+        "%E0%A4%B0%E0%A5%8D%E0%A4%A6%E0%A5%87%E0%A4%B6)\n"
+        "[Thai](guide.md#การติดตั้ง)\n"
+        "[Stripped](guide.md#กรตดตง)\n",
+        encoding="utf-8",
+    )
+
+    results = run_checks(tmp_path, internal_only=True)
+    assert [r.status for r in results] == [LinkStatus.OK] * 3 + [LinkStatus.BROKEN]
+
+
 def test_bom_before_first_heading_still_collects_its_anchor(tmp_path: Path) -> None:
     (tmp_path / "README.md").write_bytes(
         b"\xef\xbb\xbf# Title\n\n[Good](#title)\n[Bad](#missing)\n"
