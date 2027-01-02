@@ -32,8 +32,10 @@ _WORD_CHAR_RE = re.compile(r"\w")
 _INLINE_TOKEN_RE = re.compile(r"\\.|!?\[|\]|<(https?://[^\s<>]+)>", re.IGNORECASE)
 # Matches HTML anchor tags: <a href="..."> or <a href='...'>
 # Requires whitespace before href so attributes like data-href are ignored.
+# A quote opens an attribute value only after "=" (with optional whitespace);
+# stray quotes elsewhere in the tag are consumed as ordinary characters.
 _HTML_LINK_RE = re.compile(
-    r"""<a\b(?:(?!\s+href\s*=)(?:\s++|"[^"]*"|'[^']*'|[^<>"'\s]++))*+\s+href\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+    r"""<a\b(?:(?!\s+href\s*=)(?:\s++|[^\s<=>]++(?:\s*+=\s*+(?:"[^"]*+"|'[^']*+'|[^\s"'<>`=]++))?))*+\s+href\s*=\s*(?:"([^"]*)"|'([^']*)')""",
     re.IGNORECASE,
 )
 _HTML_IMAGE_RE = re.compile(
@@ -418,16 +420,25 @@ def _heading_link_sub(text: str, definitions: dict[str, str] | None, *, image: b
             nearest = i
         next_rb[i] = nearest
 
+    target_end_cache: dict[int, int] = {}
+
     def target_end(pos: int) -> int:
         if pos >= n:
             return -1
+        cached = target_end_cache.get(pos)
+        if cached is not None:
+            return cached
         if text[pos] == "(":
             match = _DESTINATION_RE.match(text, pos)
         elif text[pos] == "[":
             match = _REF_TARGET_RE.match(text, pos)
         else:
-            return -1
-        return match.end() if match else -1
+            result = -1
+            target_end_cache[pos] = result
+            return result
+        result = match.end() if match else -1
+        target_end_cache[pos] = result
+        return result
 
     out: list[str] = []
     i = 0
