@@ -22,6 +22,12 @@ _DESTINATION = (
     rf"(<[^<>\r\n]*>|(?!<)(?:(?:\\{_ESCAPE_CHAR}|[^()\s]|\((?:\\{_ESCAPE_CHAR}|[^()\s])*\))+"
     rf"|(?<=\()(?:\\{_ESCAPE_CHAR}|[^)\s])+))(?:\s+{_TITLE})?[ \t\n]*\)"
 )
+
+# Match links/images and autolinks in one pass so [text](<https://...>) counts once.
+_MD_LINK_RE = re.compile(
+    rf"!?\[[^\]]*\]{_DESTINATION}|(?<!\\)<(https?://[^\s<>]+)>",
+    re.IGNORECASE,
+)
 _LINK_LABEL = r"(?:\\.|[^\\\]])*"
 _DESTINATION_RE = re.compile(_DESTINATION)
 _INLINE_TOKEN_RE = re.compile(r"\\.|!?\[|\]|<(https?://[^\s<>]+)>", re.IGNORECASE)
@@ -617,7 +623,7 @@ class _AnchorParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         for key, value in attrs:
             if key in {"id", "name"} and value:
-                self.anchors.add(value.lower())
+                self.anchors.add(value)
 
 
 def _tag_quote(text: str, quote: str = "") -> str | None:
@@ -921,7 +927,7 @@ def extract_anchors(markdown_text: str) -> set[str]:
         html_lines.append(_without_code_spans(line))
         footnote = _FOOTNOTE_DEF_RE.match(line)
         if footnote:
-            anchors.add(f"fn:{footnote.group(1).lower()}")
+            anchors.add(f"fn:{footnote.group(1)}")
 
         match = _HEADING_RE.match(content)
         if match:

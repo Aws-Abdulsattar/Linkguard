@@ -250,9 +250,9 @@ def check_internal_link(
 
     # GitHub prefixes rendered heading ids with "user-content-"; the
     # remainder is the ordinary heading slug.
-    if anchor.lower().startswith("user-content-"):
+    if anchor.startswith("user-content-"):
         anchor = anchor[len("user-content-") :]
-        if anchor.lower() == "top":
+        if anchor == "top":
             return CheckResult(link=link, status=LinkStatus.OK)
 
     # GitHub line anchors (#L10, #L10-L20) point into the file view, so

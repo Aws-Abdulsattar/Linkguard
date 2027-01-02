@@ -12,6 +12,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Check links in `.mdx` files, without reading imports, exports and expressions in braces. A link that starts with `/` or `@site/` and matches no file is skipped as a route of the site, a missing heading anchor is `[REVIEW]`, and `{/* #id */}` sets the id of a heading. `--ignore-url '\.mdx$'` leaves these files out (#65).
 
 ### Fixed
+- Compare internal Markdown heading and anchor links case-sensitively while preserving the original casing of explicit HTML (`id`/`name`), attribute (`{#id}`), and footnote anchors (generated heading slugs remain lowercase) (#78, #85).
+
+### Fixed
 
 - Keep combining marks (Unicode Mn and Mc), such as Devanagari and Thai vowel signs, in heading anchors, as GitHub does, so a link to `### दिशानिर्देश` as `#दिशानिर्देश` is no longer reported broken (#56).
 - Treat a text-fragment directive (`#:~:text=...`) in an internal link as a browser highlight rather than a missing heading anchor, checking only the file part (and any heading before `:~:`) (#131).

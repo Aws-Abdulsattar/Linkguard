@@ -823,7 +823,7 @@ def test_html_anchors_on_any_element() -> None:
 <div class="box" id = "Box" name="other"></div>
 <custom-element
     id=details></custom-element>"""
-    assert extract_anchors(md) == {"term", "alias", "box", "other", "details"}
+    assert extract_anchors(md) == {"Term", "alias", "Box", "other", "details"}
 
 
 def test_html_anchors_ignore_lookalikes_and_examples() -> None:
