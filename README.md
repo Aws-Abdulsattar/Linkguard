@@ -39,6 +39,7 @@ Summary: 12 ok, 1 redirects, 1 broken, 0 reviews, 0 skipped.
   Destinations with a template expression, such as `{{ base }}/guide.md`, are skipped.
   Heading anchors keep inline link labels and omit images. For example, `## [Guide](docs.md)` gives `#guide` and `## Title [![CI](badge.svg)](ci-url)` gives `#title-`.
   Defined reference links use their labels too. HTML tags and emphasis markers drop out, entities are decoded, and underscores in names like `snake_case` stay.
+  Combining marks stay too, as on GitHub: `### दिशानिर्देश` gives `#दिशानिर्देश`.
 - **Included files:** Checks that the files mdBook (`{{#include listing.rs:2:10}}`, `rustdoc_include` and `playground`) and MkDocs snippets (`--8<-- "part.md"`) copy into a page exist.
   An mdBook path is relative to the page. A snippet is looked up beside the page and in the folders above it, up to the repository root. It is reported as `[REVIEW]` if it isn't there and `mkdocs.yml` sets `base_path`, if it is only below the folder of a `mkdocs.yml` that sets none, or if its path can lead out of the repository.
   In code and HTML comments, these count only on pages of the book or site, which are below `src` or `docs` unless `book.toml` or `mkdocs.yml` names another folder. The same goes for the block form of a snippet. Elsewhere they are examples.

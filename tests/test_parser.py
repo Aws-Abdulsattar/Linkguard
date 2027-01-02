@@ -60,6 +60,30 @@ def test_duplicate_emoji_headings_keep_edge_hyphens() -> None:
     }
 
 
+# GitHub keeps combining marks (Unicode Mn and Mc), such as the vowel signs
+# and viramas of Indic and Thai scripts, which Python's \w leaves out.
+@pytest.mark.parametrize(
+    ("heading", "expected"),
+    [
+        ("दिशानिर्देश", "दिशानिर्देश"),
+        ("योगदान कैसे करें", "योगदान-कैसे-करें"),
+        ("การติดตั้ง", "การติดตั้ง"),
+        ("เริ่มต้นใช้งาน (Quick Start)", "เริ่มต้นใช้งาน-quick-start"),
+        ("ಕನ್ನಡ", "ಕನ್ನಡ"),
+        ("தமிழ் மொழி", "தமிழ்-மொழி"),
+        ("Cafe\u0301 Menu", "cafe\u0301-menu"),
+    ],
+)
+def test_heading_slugs_keep_combining_marks(heading: str, expected: str) -> None:
+    assert slugify_heading(heading) == expected
+    assert extract_anchors(f"### {heading}") == {expected}
+
+
+def test_emoji_variation_selector_stays_out_of_the_slug() -> None:
+    assert slugify_heading("\u26a0\ufe0f Warning") == "-warning"
+    assert slugify_heading("Title \U0001f680\U000e0100") == "title-"
+
+
 def test_heading_links_use_their_visible_text() -> None:
     assert slugify_heading("[Linked Heading](https://example.com/docs)") == "linked-heading"
     heading = 'Use [**Docs**](guide(v2).md "Read me") and [`setup_steps`](setup.md)'

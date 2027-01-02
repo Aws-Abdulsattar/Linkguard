@@ -13,6 +13,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Keep combining marks (Unicode Mn and Mc), such as Devanagari and Thai vowel signs, in heading anchors, as GitHub does, so a link to `### दिशानिर्देश` as `#दिशानिर्देश` is no longer reported broken (#56).
 - Treat a text-fragment directive (`#:~:text=...`) in an internal link as a browser highlight rather than a missing heading anchor, checking only the file part (and any heading before `:~:`) (#131).
 - Check inline links and images when spaces, tabs or line breaks surround the destination (#96).
 - Collect the first heading of a file that starts with a UTF-8 BOM, so links to its anchor are no longer reported broken, and a redirected link on its first line is rewritten without dropping the BOM (#130).
